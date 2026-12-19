@@ -4,7 +4,7 @@ umask 077
 state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
-version=0.5.1
+version=0.5.2
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -325,7 +325,7 @@ case "$1" in
  health) health; exit 0 ;;
  installed) exec apk query --fields name,version,installed-size,description --format json --installed --from system '*' ;;
  catalog) exec apk query --fields name,version,description,file-size --format json --available '*' ;;
- info) echo "Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
+ info) echo "batchpkg=$version · Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
        [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
  refresh|preview|apply|hold|unhold|snapshot|settings|check|destination|suggest|selfupdate) action=$1; shift ;;

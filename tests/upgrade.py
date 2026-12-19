@@ -1,0 +1,67 @@
+"""Run a previous helper against the new installer in a disposable OpenWrt fixture."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+base = Path(__file__).resolve().parents[1]
+version = (base / 'Makefile').read_text().split('PKG_VERSION:=')[1].splitlines()[0]
+
+def script(root, v):
+    source = (base / f'batchpkg-{v}.sh').read_text()
+    source = source.replace('[ "$(id -u)" = 0 ]', 'true')
+    for prefix in ('/tmp/', '/www/', '/etc/', '/usr/'):
+        source = source.replace(prefix, str(root) + prefix)
+    return source
+
+def mock(root, name, body):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('#!/bin/sh\n' + body + '\n')
+    path.chmod(0o755)
+
+def upgrade(old):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for directory in ('tmp','www/luci-static/resources','etc/init.d'):
+            (root / directory).mkdir(parents=True)
+        (root / 'etc/openwrt_release').touch()
+        (root / 'etc/batchpkg.excludes').write_text('keep-me\n')
+        mock(root, 'usr/bin/apk', 'test "$1" != info')
+        mock(root, 'usr/bin/jsonfilter', 'exit 0')
+        mock(root, 'etc/init.d/rpcd', 'exit 0')
+        mock(root, 'usr/bin/sysupgrade', 'tar -czf - -C "$ROOT/etc" openwrt_release')
+        mock(root, 'usr/bin/wget', '''
+case "$6" in
+    */channels/stable.txt) cp "$ROOT/channel" "$5";;
+    */batchpkg-*.sh) cp "$ROOT/release" "$5";;
+    *) exit 1;;
+esac''')
+        env = dict(os.environ, ROOT=tmp, PATH=str(root / 'usr/bin') + ':' + os.environ['PATH'])
+        (root / 'old').write_text(script(root,old))
+        subprocess.run(['sh',root / 'old'], check=True, env=env)
+        payload = script(root,version).encode()
+        (root / 'release').write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        (root / 'channel').write_text(f'{version} {digest}\n')
+        helper = root / 'usr/libexec/batchpkg'
+        view = root / 'www/luci-static/resources/view'
+        cached = (view / 'batchpkg.js').read_text()
+        assert f"const VERSION='{old}'" in cached
+        args = [helper,'selfupdate',version,digest]
+        if old=='0.5.1':
+            args.extend(['stable','https'])
+        result = subprocess.check_output(args, env=env, text=True)
+        assert 'BATCHPKG_STATUS=0' in result, result
+        assert f'version={version}\n' in helper.read_text()
+        menu = json.loads((root / 'usr/share/luci/menu.d/luci-app-batchpkg.json').read_text())
+        module = menu['admin/system/batchpkg']['action']['path']
+        assert module == 'batchpkg_v'+version.replace('.','_')
+        assert f"const VERSION='{version}'" in (view / (module+'.js')).read_text()
+        assert (root / 'etc/batchpkg.excludes').read_text() == 'keep-me\n'
+        print(old,'->',version,'OK')
+
+for v in ('0.4.1','0.5.0','0.5.1'):
+    upgrade(v)

@@ -22,7 +22,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.5.1';
+const VERSION='0.5.2';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -120,6 +120,9 @@ return view.extend({
    const match=drives.find(([key])=>key===storeKey);
    return (match?match[1]:'Диск недоступен')+'/'+folder+(ready?'':' · запись заблокирована');
   }
+  function liveVersion(info){
+   return /^batchpkg=(\d+\.\d+\.\d+)\s/.exec(info)?.[1];
+  }
   async function settings(){
    const data=(await read('stats')).trim().split(/\s+/);
    if(data.length!==6) throw Error('Проверьте версию серверной части и обновите страницу');
@@ -128,7 +131,9 @@ return view.extend({
    const [key,status,dir]=lines.shift().split(' ');
    storeKey=key;ready=status==='yes';folder=dir||'';
    drives=lines.filter(Boolean).map(l=>[l.slice(0,64),l.slice(65)]);
-   held=new Set((await read('info')).trim().split('\n').slice(1).filter(Boolean));
+   const info=await read('info');
+   if(liveVersion(info)!==VERSION) throw Error('На роутере '+(liveVersion(info)||'другая версия')+', в браузере '+VERSION+'. Заново откройте «Пакеты группой» через меню LuCI.');
+   held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
   }
   function indexed(arr) {
    const m=new Map();
@@ -503,8 +508,12 @@ return view.extend({
      bar(button('Отмена',()=>ui.hideModal()),action('Установить версию '+latest,()=>{
       ui.hideModal();task('Обновление приложения',async()=>{
        await execute(['selfupdate',latest,hash,channel,mode]);
-       versionInfo='';draw();
-       show('Войдите в LuCI заново и нажмите Ctrl+F5.');
+       versionInfo='';
+       panel.replaceChildren();
+       const live=liveVersion(await read('info'));
+       if(live!==latest) throw Error('Ожидалась версия '+latest+', на роутере '+(live||'версия неизвестна')+'. Проверьте состояние по SSH перед повтором.');
+       show('Установлена версия '+live+'. Перезагрузка LuCI…');
+       window.location.reload();
       },true);
      },true))
     ]);

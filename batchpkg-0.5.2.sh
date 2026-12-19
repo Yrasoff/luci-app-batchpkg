@@ -1,0 +1,1034 @@
+#!/bin/sh
+set -eu
+[ "$(id -u)" = 0 ] && [ -f /etc/openwrt_release ] && [ -d /www/luci-static/resources ] || { echo 'Нужны OpenWrt, LuCI и права root'; exit 1; }
+case "${1:-install}" in
+remove)
+ rm -f /www/luci-static/resources/view/batchpkg_v0_5_2.js
+ rm -f /usr/libexec/batchpkg
+ rm -f /usr/share/rpcd/acl.d/luci-app-batchpkg.json
+ rm -f /www/luci-static/resources/view/batchpkg.js
+ rm -f /usr/share/luci/menu.d/luci-app-batchpkg.json
+
+ ;;
+install)
+ for util in flock jsonfilter sysupgrade tar; do command -v "$util" >/dev/null || { echo "Не найден $util"; exit 1; }; done
+ [ -x /usr/bin/apk ] || exit 1
+ apk query --fields name,version --format json --upgradable --available '*' >/dev/null
+ mkdir -p /usr/libexec
+ cat >/usr/libexec/batchpkg.new <<'END_BATCHPKG'
+#!/bin/sh
+export LC_ALL=C
+umask 077
+state=/tmp/luci-batchpkg
+holds=/etc/batchpkg.excludes
+mkdir -p "$state" || exit 1
+version=0.5.2
+prefs=/etc/batchpkg.settings
+reserve=4
+channel=stable
+valid_settings() {
+ case "$1" in ''|0*|*[!0-9]*) return 1;; esac
+ [ "$1" -ge 4 ] && [ "$1" -le 4096 ] || return 1
+ case "$2" in stable|development) return 0;; *) return 1;; esac
+}
+if [ -f "$prefs" ] && read -r mb track < "$prefs" && valid_settings "$mb" "$track"; then
+ reserve=$mb
+ channel=$track
+fi
+preferences() {
+ [ "$#" = 2 ] && valid_settings "$@" || return 2
+ printf '%s %s\n' "$1" "$2" > "$prefs.new" && mv "$prefs.new" "$prefs"
+}
+is_newer() {
+ awk -v nextver="$1" -v now="$version" 'BEGIN{
+  split(nextver,a,"[.]"); split(now,b,"[.]")
+  for(i=1;i<=3;i++) if(a[i]+0!=b[i]+0) exit !(a[i]+0>b[i]+0)
+  exit 1
+ }'
+}
+admin_key=/etc/batchpkg.pub
+release_key=/usr/share/batchpkg/release.pub
+fetch_release() {
+ verification=https
+ for key in "$admin_key" "$release_key"; do
+   if [ -e "$key" ] || [ -L "$key" ]; then
+     [ -s "$key" ] && command -v usign >/dev/null || { echo 'Нужны открытый ключ и usign'; return 1; }
+     verification=usign
+     break
+   fi
+ done
+ base=https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/main
+ wget -q -T 15 -O "$state/channel" "$base/channels/$channel.txt" || { echo 'Не удалось получить сведения с GitHub'; return 1; }
+ read -r latest digest rest < "$state/channel" || return 1
+ echo "$latest" | grep -Eq '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$' && echo "$digest" | grep -Eq '^[0-9a-f]{64}$' && [ -z "$rest" ] || return 1
+}
+self_update() {
+ [ "$#" = 4 ] || return 2
+ fetch_release || return 1
+ [ "$3" = "$channel" ] && [ "$4" = "$verification" ] && [ "$1" = "$latest" ] && [ "$2" = "$digest" ] && is_newer "$latest" || { echo 'Данные выпуска или настройки изменились. Проверьте обновления заново.'; return 1; }
+ if apk info --installed luci-app-batchpkg >/dev/null 2>&1; then echo 'Используйте APK для пакетной установки'; return 1; fi
+ file="$state/update.sh"
+ stage 'Загрузка установщика'
+ wget -q -T 30 -O "$file" "$base/batchpkg-$latest.sh" || return 1
+ actual=$(sha256sum "$file") || return 1
+ [ "${actual%% *}" = "$digest" ] || { echo 'Повреждён установщик'; return 1; }
+ if [ "$verification" = usign ]; then
+   wget -q -T 15 -O "$file.sig" "$base/batchpkg-$latest.sh.sig" && usign -V -p "$key" -m "$file" -x "$file.sig" || { echo 'Не подтверждена подпись'; return 1; }
+ fi
+ sh -n "$file" || { echo "Ошибка синтаксиса установщика"; return 1; }
+ backup || return 1
+ stage 'Обновление приложения'
+ (umask 022; exec sh "$file" 9>&-)
+}
+free_kb() { df -Pk "$1" | awk 'END{print $4}'; }
+stage() { echo "$*" > "$state/progress"; }
+history() {
+ echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$state/history"
+ tail -n 40 "$state/history" > "$state/recent" && mv "$state/recent" "$state/history"
+}
+valid() {
+ case "$1" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9+._-]*) return 1;; esac
+}
+held() { [ -f "$holds" ] && grep -Fxq "$1" "$holds"; }
+toggle() {
+ [ "$#" = 2 ] && valid "$2" || return 2
+ [ ! -f "$holds" ] || awk -v n="$2" '$0!=n' "$holds" > "$holds.new" || return 1
+ [ -f "$holds" ] || : > "$holds.new" || return 1
+ [ "$1" != hold ] || echo "$2" >> "$holds.new" || return 1
+ mv "$holds.new" "$holds"
+}
+check_plan() {
+ awk '
+ /^\( *[0-9]+\/[0-9]+\)/ {
+   sub(/^\( *[0-9]+\/[0-9]+\) /,"")
+   if ($1 !~ /^(Installing|Upgrading|Replacing|Reinstalling)$/) exit 1
+   sub(/@.*/,"",$2)
+   print $2
+   n++
+ }
+ END { if (!n) exit 1 }' "$state/simulation" > "$state/names" || {
+   echo 'Нет изменений или план содержит удаление, понижение версии либо неизвестную операцию.'; return 1;
+ }
+ while read -r pkg; do
+   valid "$pkg" || return 2
+   case "$pkg" in
+    kmod-*|*firmware*|base-files|libc|libgcc*|busybox|procd*|apk*|libubus*|libubox*|libuci|libuci[0-9]*|libustream*|libopenssl*|libmbedtls*|ucode|ubus|ubusd|ubox)
+     case " $* " in *" $pkg "*) ;; *) echo "Критическая зависимость $pkg требует ручного выбора"; return 1;; esac ;;
+   esac
+   if held "$pkg"; then echo "Зависимость исключена: $pkg"; return 1; fi
+ done < "$state/names"
+ free=$(free_kb /)
+ need=$(awk '/additional disk space will be used/ {
+   for(i=1;i<=NF;i++) if($i=="of") {
+     v=$(i-2); u=$(i-1)
+     if(u=="MiB") v*=1024; else if(u=="GiB") v*=1048576; else if(u=="B") v/=1024; else if(u!="KiB") exit 1
+     print int(v)+(v>int(v)); exit
+   }
+ } /disk space will be freed/ {print 0;exit}' "$state/simulation")
+ echo "Свободно на /: $free КиБ. Дополнительно по APK: ${need:-неизвестно} КиБ."
+ case "$free:$need" in *[!0-9:]*|:*|*:) echo 'Не удалось оценить место'; return 1;; esac
+ [ "$free" -ge "$((need+reserve*1024))" ] || { echo "Не хватает места с резервом $reserve МиБ"; return 1; }
+}
+kernel_guard() {
+ if grep -Fxq kernel "$state/names"; then
+   echo 'Замена ядра заблокирована. Используйте обновление прошивки.'
+   return 1
+ fi
+ grep -q '^kmod-' "$state/names" || return 0
+ running=$(uname -r)
+ abi=$(apk query --installed --fields version --format json kernel | jsonfilter -e '@[0].version') || return 1
+ case "$abi" in "$running"|"${running}~"*|"${running}-"*) ;; *) echo "Ядро $running не соответствует пакету $abi"; return 1;; esac
+ echo "Ядро $running, пакет $abi. Зависимости модулей проверены решателем APK."
+}
+# The UI sends only an ID from the mount list, never a filesystem path.
+destination=/etc/batchpkg.destination
+mounts=/proc/self/mountinfo
+target=ram
+folder=
+if [ -f "$destination" ]; then
+ read -r target folder < "$destination" || target=invalid
+fi
+mount_list() {
+ awk '$5 ~ /^\/(mnt|media|tmp\/mnt)(\/|$)/ && $6 ~ /^rw(,|$)/ && $5 !~ /\\(011|012)/ {print $1,$5}' "$mounts" |
+ while read -r id encoded; do
+   key=$(printf '%s' "$encoded" | sha256sum) || continue
+   printf '%s %s %s\n' "${key%% *}" "$id" "$encoded"
+ done
+}
+enter_mount() {
+ row=$(mount_list | awk -v k="$1" '$1==k {print $2,$3;exit}')
+ [ -n "$row" ] || return 1
+ id=${row%% *}
+ path=$(printf '%b' "${row#* }")
+ cd -P "$path" || return 1
+ [ "$(pwd -P)" = "$path" ] || return 1
+ # Pin the working directory and check the actual mount, including after an unplug.
+ exec 8<. || return 1
+ actual_id=$(awk '$1=="mnt_id:"{print $2}' /proc/self/fdinfo/8)
+ [ "$actual_id" = "$id" ]
+}
+private_dir() {
+ ls -ldn "$1" | grep -Eq '^drwx------[[:space:]]+[0-9]+[[:space:]]+0[[:space:]]'
+}
+enter_store() {
+ if [ "$target" = ram ]; then cd "$state"; return $?; fi
+ enter_mount "$target" || return 1
+ echo "$folder" | grep -Eq '^batchpkg-[a-zA-Z0-9]{6}$' || return 1
+ [ ! -L "$folder" ] && cd -P "$folder" && private_dir . || return 1
+ exec 8<. || return 1
+ [ "$(awk '$1=="mnt_id:"{print $2}' /proc/self/fdinfo/8)" = "$id" ]
+}
+choose_store() (
+ [ "$#" = 1 ] || return 2
+ case "$1" in
+  ram) printf 'ram\n' > "$destination.new" || return 1 ;;
+  *)
+   echo "$1" | grep -Eq '^[0-9a-f]{64}$' || return 2
+   enter_mount "$1" || { echo 'Диск недоступен или доступен только для чтения'; return 1; }
+   if [ "$target" = "$1" ] && (enter_store); then return 0; fi
+   dir=$(mktemp -d batchpkg-XXXXXX) || return 1
+   if ! private_dir "$dir"; then
+     rmdir "$dir"
+     echo 'Диск не поддерживает закрытую папку root с правами 700. Проверьте параметры монтирования.'
+     return 1
+   fi
+   echo "$1 $dir" > "$destination.new" || return 1 ;;
+ esac
+ mv "$destination.new" "$destination"
+)
+storage_info() {
+ if (enter_store) 2>/dev/null; then available=yes; else available=no; fi
+ echo "$target $available $folder"
+ mount_list | while read -r key id encoded; do
+   printf '%s %b\n' "$key" "$encoded"
+ done
+}
+last_file() {
+ if [ "$target" = ram ]; then file=config.tar.gz
+ else
+   [ -f .latest ] && [ ! -L .latest ] && read -r file < .latest || return 1
+   echo "$file" | grep -Eq '^config-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}\.tar\.gz$' || return 1
+ fi
+ [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ]
+}
+backup() (
+ stage 'Сохранение конфигурации'
+ enter_store || { echo 'Хранилище недоступно. Подключите выбранный диск или смените место сохранения.'; return 1; }
+ tmp=$(mktemp -d .stage-XXXXXX) || return 1
+ trap 'rm -f "$tmp/config.tar.gz" "$tmp/latest"; rmdir "$tmp"' EXIT
+ archive="$tmp/config.tar.gz"
+ if ! sysupgrade -b - > "$archive" || [ ! -s "$archive" ] || ! tar -tzf "$archive" >"$state/contents" || [ ! -s "$state/contents" ]; then
+   echo 'Не удалось создать проверенную копию. Установка отменена.'
+   return 1
+ fi
+ file=config.tar.gz
+ if [ "$target" != ram ]; then
+   file="config-$(date +%Y%m%d-%H%M%S)-${tmp#.stage-}.tar.gz"
+   [ ! -e "$file" ] && [ ! -L "$file" ] || return 1
+ fi
+ chmod 600 "$tmp/config.tar.gz" && mv "$tmp/config.tar.gz" "$file" || return 1
+ if [ "$target" != ram ]; then
+   echo "$file" > "$tmp/latest" && mv -f "$tmp/latest" .latest || return 1
+ fi
+ echo "Конфигурация сохранена в $(pwd -P)/$file"
+)
+# Query only installed names not listed in the exclusions file.
+candidates() (
+ kind=$1
+ if [ ! -s "$holds" ]; then set -- '*'
+ else
+   dir=$(mktemp -d "$state/names-XXXXXX") || exit 1
+   trap 'rm -f "$dir/list" "$dir/names" "$dir/allowed"; rmdir "$dir"' EXIT
+   apk query --fields name --format json --installed --from system '*' >"$dir/list" || exit 1
+   jsonfilter -i "$dir/list" -e '@[*].name' >"$dir/names" || exit 1
+   awk 'FILENAME==ARGV[1] {excluded[$0]=1;next} !($0 in excluded)' "$holds" "$dir/names" > "$dir/allowed" || exit 1
+   set --
+   while read -r pkg; do valid "$pkg" || exit 1; set -- "$@" "$pkg"; done < "$dir/allowed"
+   if [ "$#" = 0 ]; then echo '[]'; exit 0; fi
+ fi
+ if [ "$kind" = updates ]; then
+   apk query --fields name,version,file-size,description --format json --upgradable --available "$@"
+ else
+   apk query --fields name,version --format json --from repositories --available "$@"
+ fi
+)
+hold_many() (
+ [ "$#" -gt 0 ] || return 2
+ for n do valid "$n" || return 2; done
+ if [ -f "$holds" ]; then cat "$holds" > "$holds.new" || return 1; else : > "$holds.new" || return 1; fi
+ for n do grep -Fxq "$n" "$holds.new" || echo "$n" >> "$holds.new" || return 1; done
+ mv "$holds.new" "$holds"
+)
+health() {
+ lan=нет; route=нет; wifi=0; ssh=нет
+ if ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then lan=да; fi
+ if ip route show default 2>/dev/null | grep -q '^default'; then route=да; fi
+ if command -v iw >/dev/null; then
+   wifi=$(iw dev 2>/dev/null | awk '$1=="type"{ap=($2=="AP")} ap && $1=="channel"{n++;ap=0} END{print n+0}')
+ else
+   wifi='нет iw'
+ fi
+ if pidof dropbear >/dev/null || pidof sshd >/dev/null; then ssh=да; fi
+ gateway=$(ip route show default 2>/dev/null | awk '$2=="via"{print $3;exit}')
+ gw='нет адреса'; dns='нет ответа'
+ if [ -n "$gateway" ]; then
+  gw='нет ответа'
+  if ping -c 1 -W 2 "$gateway" >/dev/null 2>&1; then gw=да; fi
+ fi
+ if ! command -v nslookup >/dev/null; then dns='нет nslookup'
+ elif command -v timeout >/dev/null; then
+  if timeout 5 nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
+ elif nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
+ echo "LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh · ответ шлюза: $gw · DNS openwrt.org: $dns"
+}
+transaction() {
+ case "$1" in add|upgrade) op=$1; shift ;; *) return 2;; esac
+ [ "$#" -gt 0 ] || return 2
+ for name do
+   valid "$name" || return 2
+   if held "$name"; then echo "Пакет исключён: $name"; return 1; fi
+ done
+ stage 'Проверка зависимостей и места'
+ (enter_store) 2>/dev/null || { echo 'Подключите диск для копий или смените хранилище'; return 1; }
+ apk --simulate -vv "$op" "$@" > "$state/simulation" 2>&1
+ rc=$?
+ cat "$state/simulation"
+ [ "$rc" = 0 ] || return "$rc"
+ check_plan "$@" && kernel_guard || return 1
+ { printf '%s\n' "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
+ if [ "$action" = preview ]; then
+   mv "$state/request" "$state/confirmed"
+   return $?
+ fi
+ [ -s "$state/confirmed" ] && [ "$(cat "$state/request")" = "$(cat "$state/confirmed")" ] || { echo 'План изменился. Откройте его заново.'; return 1; }
+ rm -f "$state/confirmed" || return 1
+ history "Начало $op ($#)"
+ backup || return 1
+ before=$(health)
+ stage 'Установка пакетов'
+ apk "$op" "$@"
+ result=$?
+ stage 'Проверка сети, Wi-Fi и SSH'
+ sleep 2
+ after=$(health)
+ echo "До: $before"
+ echo "После: $after"
+ history "До: $before"
+ history "После: $after"
+ if [ "$before" != "$after" ]; then echo '⚠ Состояние изменилось. Проверьте соединение.'; fi
+ return "$result"
+}
+run() {
+ case "$action" in
+  destination) choose_store "$@" ;;
+  suggest) hold_many "$@" ;;
+  settings) preferences "$@" ;;
+  snapshot) backup ;;
+  check) fetch_release && echo "$latest $digest $channel $verification" ;;
+  selfupdate) self_update "$@" ;;
+  hold|unhold) toggle "$action" "$@" ;;
+  refresh) stage 'Обновление репозиториев'; apk update ;;
+  preview|apply) transaction "$@" ;;
+ esac
+}
+case "$1" in
+ storage) storage_info; exit 0 ;;
+ download) enter_store && last_file || exit 1; exec cat "$file" ;;
+ stats)
+   bytes=0
+   bytes=$( (enter_store && last_file && wc -c < "$file") 2>/dev/null ) || bytes=0
+   echo "$(free_kb /) $(free_kb /tmp) $(uname -r) $reserve $channel $bytes"
+   exit 0 ;;
+ versions|updates) candidates "$1"; exit $? ;;
+ health) health; exit 0 ;;
+ installed) exec apk query --fields name,version,installed-size,description --format json --installed --from system '*' ;;
+ catalog) exec apk query --fields name,version,description,file-size --format json --available '*' ;;
+ info) echo "batchpkg=$version · Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
+       [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
+ history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
+ refresh|preview|apply|hold|unhold|snapshot|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
+ *) exit 2 ;;
+esac
+exec 9>"$state/lock"
+flock -n 9 || { echo 'Менеджер занят'; exit 1; }
+run "$@" </dev/null 2>&1
+rc=$?
+stage 'Завершено'
+case "$action" in
+ apply|refresh|hold|unhold|snapshot|settings|destination|suggest|selfupdate) history "$action код=$rc $(printf '%s' "$*" | cut -c1-240)" ;;
+esac
+printf '\nBATCHPKG_STATUS=%s\n' "$rc"
+END_BATCHPKG
+ chmod 755 /usr/libexec/batchpkg.new
+ mv -f /usr/libexec/batchpkg.new /usr/libexec/batchpkg
+ mkdir -p /usr/share/rpcd/acl.d
+ cat >/usr/share/rpcd/acl.d/luci-app-batchpkg.json.new <<'END_BATCHPKG'
+{
+  "luci-app-batchpkg": {
+    "description": "View and manage APK packages in batches",
+    "read": {
+      "cgi-io": [
+        "exec"
+      ],
+      "file": {
+        "/usr/libexec/batchpkg installed": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg updates": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg catalog": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg info": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg history": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg progress": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg versions": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg health": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg stats": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg storage": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "file": {
+        "/usr/libexec/batchpkg refresh": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg preview *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg apply *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg hold *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg unhold *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg snapshot": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg download": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg settings *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg check": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg selfupdate *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg destination *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg suggest *": [
+          "exec"
+        ]
+      }
+    }
+  }
+}
+END_BATCHPKG
+ chmod 644 /usr/share/rpcd/acl.d/luci-app-batchpkg.json.new
+ mv -f /usr/share/rpcd/acl.d/luci-app-batchpkg.json.new /usr/share/rpcd/acl.d/luci-app-batchpkg.json
+ mkdir -p /www/luci-static/resources/view
+ cat >/www/luci-static/resources/view/batchpkg.js.new <<'END_BATCHPKG'
+'use strict';
+'require view';
+'require fs';
+'require ui';
+
+const helper = '/usr/libexec/batchpkg';
+function txt(s) { return document.createTextNode(String(s)); }
+function button(label, fn, primary) {
+ return E('button', { type:'button', 'class':'btn cbi-button ' + (primary ? 'cbi-button-action' : 'cbi-button-neutral'), click:fn }, [txt(label)]);
+}
+function bar(...nodes) {
+ return E('div',{style:'display:flex;flex-wrap:wrap;gap:.6em;align-items:center;margin:1em 0'},nodes);
+}
+async function query(key) {
+ const result = await fs.exec_direct(helper,[key],'json');
+ if (!Array.isArray(result)) throw Error('Нет данных от apk (' + key + ')');
+ return result;
+}
+async function execute(args) {
+ const data = await fs.exec_direct(helper,args,'text',false,true);
+ const status = /\nBATCHPKG_STATUS=(\d+)\s*$/.exec(data);
+ if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
+ return data.slice(0,status.index);
+}
+const VERSION='0.5.2';
+const groups=['Обычные','Интерфейс','Сеть','Критические'];
+const colors=['#22986e','#b29320','#de792e','#d75158'];
+const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
+function group(n) {
+ if (/^(kernel$|kmod-|.*firmware|base-files$|libc$|libgcc|busybox$|procd|apk|libubus|libubox|libuci($|[0-9])|libustream|libopenssl|libmbedtls|ucode$|ubus$|ubusd$|ubox$)/.test(n)) return 3;
+ if (/^luci-i18n-/.test(n)) return 0;
+ if (/^(luci-(proto-|app-(firewall|openvpn|network|wireguard|pbr|sqm|dns|https-dns|banip|adblock|passwall|zapret|podkop))|rpcd|netifd|wpad|hostapd|wifi-|wireless-|firewall|nft|iptables|dnsmasq|odhcp|dropbear|openssh|uhttpd|libiwinfo|ppp|openvpn|wireguard|uclient|libuclient|iproute|ip-full|.*mt76|.*mt79|.*rtw88|tachyon|zapret)/.test(n)) return 2;
+ return /^(luci|ucode-|cgi-io)/.test(n)?1:0;
+}
+function badge(n) {
+ const g=group(n);
+ return E('span',{style:'white-space:nowrap'},[E('span',{style:'color:'+colors[g]},[txt('● ')]),txt(groups[g])]);
+}
+function size(value) {
+ if (value==null||!Number.isFinite(+value)) return '—';
+ let i=0, n=+value;
+ while(n>=1024&&i<3){ n/=1024; i++; }
+ return n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+['Б','КиБ','МиБ','ГиБ'][i];
+}
+function select(items,value,change) {
+ const el=E('select',{class:'cbi-input-select'},items.map(([v,label])=>E('option',{value:String(v)},[txt(label)])));
+ el.value=String(value);
+ el.onchange=()=>change(el.value);
+ return el;
+}
+function table(headers,rows) {
+ const cell=(x,tag)=>E(tag,{class:tag,style:'vertical-align:middle;overflow-wrap:anywhere'},[typeof x==='string'?txt(x):x]);
+ return E('div',{style:'overflow:auto;max-height:65vh'},[E('table',{class:'table'},[
+  E('tr',{class:'tr'},headers.map(x=>cell(x,'th'))),
+  ...rows.map(row=>E('tr',{class:'tr'},row.map(x=>cell(x,'td'))))
+ ])]);
+}
+function block(s) {
+ return E('pre',{style:'white-space:pre-wrap;overflow:auto;max-height:30vh'},[txt(s)]);
+}
+function details(label,s) {
+ return E('details',{style:'margin:1em 0'},[E('summary',{style:'cursor:pointer'},[txt(label)]),block(s)]);
+}
+function cards(items) {
+ return E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value])=>
+  E('div',{style:'border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px'},[
+   E('div',{style:'opacity:.8'},[txt(label)]),E('strong',{style:'display:block;font-size:1.45em;margin-top:.25em'},[txt(value)])])));
+}
+function parsePlan(plan) {
+ const rows=[];
+ for(const line of plan.split('\n')) {
+  const match=/^\( *\d+\/\d+\) (Installing|Upgrading|Replacing|Reinstalling) ([^\s@]+)(?:@\S+)? \(([^)]+)\)/.exec(line);
+  if (!match) continue;
+  const versions=match[3].split(' -> ');
+  rows.push([match[2],versions.length===2?versions[0]:'—',versions[versions.length-1]]);
+ }
+ const down=/Need to download ([\d.]+ \w+) of packages/.exec(plan);
+ const delta=/After this operation, ([\d.]+ \w+) of (additional disk space will be used|disk space will be freed)/.exec(plan);
+ return {rows,download:down?down[1]:'нет данных',space:delta?(delta[2].startsWith('disk')?'−':'')+delta[1]:'нет данных'};
+}
+function newer(v) {
+ const a=v.split('.').map(Number), b=VERSION.split('.').map(Number);
+ for(let i=0;i<3;i++) if(a[i]!==b[i]) return a[i]>b[i];
+ return false;
+}
+return view.extend({
+ handleSave:null,handleSaveApply:null,handleReset:null,
+ render:function(){
+  const readonly=!L.hasViewPermission();
+  const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
+  const root=E('div',{},[E('h2',{},[txt('Пакеты группой · '+VERSION)]),header,nav,notice,panel]);
+  let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
+  let pageSize=50, missing=[], outdated=[], network='', last='', report='', versionInfo='';
+  const read=k=>fs.exec_direct(helper,[k],'text');
+  const action=(label,fn,primary=false,off=false)=>{
+   const b=button(label,fn,primary); b.disabled=readonly||off; return b;
+  };
+  function show(text,log='',error=false) {
+   notice.replaceChildren(E('p',{style:error?'color:#d75158;white-space:pre-wrap':'white-space:pre-wrap'},[txt(text)]));
+   if(log) notice.append(details('Подробности APK',log));
+  }
+  async function task(message,fn,progress=false) {
+   if(busy) return;
+   busy=true;
+   const line=E('p',{class:'spinning'},[txt(message)]);
+   const meter=E('progress',{style:'width:100%'});
+   ui.showModal(message,[line,meter]);
+   const timer=progress?setInterval(()=>read('progress').then(v=>{
+    if(v.trim()&&v.trim()!=='Завершено') line.textContent=v;
+   }).catch(()=>{}),1200):null;
+   let next;
+   try { next=await fn(); }
+   catch(err) { show(message+' — '+err.message,'',true); }
+   finally { if(timer) clearInterval(timer);busy=false;ui.hideModal(); }
+   if(typeof next==='function') {try {next();} catch(err){show(err.message,'',true);}}
+  }
+  let storeKey='ram', ready=true, folder='', drives=[];
+  function locationText(){
+   if(storeKey==='ram') return '/tmp/luci-batchpkg/config.tar.gz';
+   const match=drives.find(([key])=>key===storeKey);
+   return (match?match[1]:'Диск недоступен')+'/'+folder+(ready?'':' · запись заблокирована');
+  }
+  function liveVersion(info){
+   return /^batchpkg=(\d+\.\d+\.\d+)\s/.exec(info)?.[1];
+  }
+  async function settings(){
+   const data=(await read('stats')).trim().split(/\s+/);
+   if(data.length!==6) throw Error('Проверьте версию серверной части и обновите страницу');
+   stats=data;
+   const lines=(await read('storage')).trimEnd().split('\n');
+   const [key,status,dir]=lines.shift().split(' ');
+   storeKey=key;ready=status==='yes';folder=dir||'';
+   drives=lines.filter(Boolean).map(l=>[l.slice(0,64),l.slice(65)]);
+   const info=await read('info');
+   if(liveVersion(info)!==VERSION) throw Error('На роутере '+(liveVersion(info)||'другая версия')+', в браузере '+VERSION+'. Заново откройте «Пакеты группой» через меню LuCI.');
+   held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
+  }
+  function indexed(arr) {
+   const m=new Map();
+   for(const p of arr) {
+    if(!m.has(p.name)) m.set(p.name,{...p,versions:new Set()});
+    const item=m.get(p.name);item.versions.add(p.version);
+    if(item.versions.size>1) item['file-size']=null;
+   }
+   return m;
+  }
+  // The key is local to this LuCI origin, browser and account. Never store session IDs.
+  const keyPrefix='batchpkg.selection.v1.'+(L.env?.username||'default')+'.';
+  const fallback=new Map();
+  function selectionKey(add){return keyPrefix+(add?'add':'upgrade');}
+  function writeSelection(add,records){
+   const key=selectionKey(add);
+   fallback.set(key,records);
+   try {
+    if(records.length) window.localStorage.setItem(key,JSON.stringify(records));
+    else window.localStorage.removeItem(key);
+    return true;
+   } catch(e){return false;}
+  }
+  function readSelection(add){
+   const key=selectionKey(add);
+   if(fallback.has(key)) return fallback.get(key);
+   try {
+    const data=JSON.parse(window.localStorage.getItem(key)||'[]');
+    return Array.isArray(data)?data.filter(v=>Array.isArray(v)&&typeof v[0]==='string'):[];
+   } catch(e){return [];}
+  }
+  function fingerprint(add,n){
+   const p=(add?catalog:updates)?.get(n);
+   if(!p||held.has(n)||n==='kernel'||installed.has(n)===add) return null;
+   return JSON.stringify([installed.get(n)?.version||'',[...p.versions].sort()]);
+  }
+  function removeSelection(add,names){
+   const drop=new Set(names);
+   writeSelection(add,readSelection(add).filter(([n])=>!drop.has(n)));
+  }
+  function breakdown(names){
+   const totals=[0,0,0,0];
+   for(const n of names) totals[group(n)]++;
+   return groups.map((g,i)=>totals[i]?g+' '+totals[i]:'').filter(Boolean).join(' · ');
+  }
+  async function reload(){
+   await settings();
+   const current=indexed(await query('installed'));
+   const up=indexed(await query('updates'));
+   held.forEach(n=>up.delete(n));
+   const versions=await query('versions');
+   const known=new Set(versions.map(p=>p.name+'='+p.version));
+   installed=current;updates=up;catalog=null;missing=[];outdated=[];
+   for(const [name,p] of installed) if(versions.length&&!held.has(name)&&!known.has(name+'='+p.version)) (up.has(name)?outdated:missing).push(name);
+   if(!versions.length&&[...current.keys()].some(n=>!held.has(n))) show('Нет данных для сравнения. Обновите списки репозиториев.','',true);
+  }
+  function refresh(sync){
+   task('Загрузка пакетов',async()=>{
+    if(sync) last=await execute(['refresh']);
+    show(sync?'Списки обновлены':'Списки перечитаны',sync?last:'');
+    await reload();
+    if(tab===3) catalog=indexed(await query('catalog'));
+    draw();
+   },sync);
+  }
+  function toggle(n){
+   task('Исключения',async()=>{
+    await execute([held.has(n)?'unhold':'hold',n]); await reload();if(tab===3) catalog=indexed(await query('catalog'));draw();
+    if(held.has(n)){removeSelection(true,[n]);removeSelection(false,[n]);}
+    show(n+(held.has(n)?' добавлен в исключения':' возвращён в список')+'.');
+   });
+  }
+  function diagnose(){
+   task('Проверка сети',async()=>{notice.replaceChildren();
+    network='Проверяем сеть…';draw();
+    try {network=(await read('health')).trim()||'Диагностика не вернула данных';}
+    catch(err){network='Ошибка проверки сети: '+err.message;}
+    draw();});
+  }
+  async function download(){
+   const blob=await fs.exec_direct(helper,['download'],'blob');
+   if(!blob.size) throw Error('Нет архива');
+   const magic=new Uint8Array(await blob.slice(0,2).arrayBuffer());
+   if(magic[0]!==31||magic[1]!==139) throw Error('Получен неверный формат архива');
+   const url=URL.createObjectURL(blob);
+   const link=document.createElement('a');
+   link.href=url;link.download='batchpkg-'+Date.now()+'.tar.gz';link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  function snapshot(save){
+   task('Создание копии',async()=>{
+    const saved=await execute(['snapshot']);await settings();
+    if(save) await download();
+    show(saved.trim()+' · '+size(stats[5]));if(tab===5) draw();
+   },true);
+  }
+  function preview(add,names,hidden=0){
+   if(!names.length||readonly) return;
+   const args=[add?'add':'upgrade',...names];
+   task('Проверка зависимостей',async()=>{
+    const raw=await execute(['preview',...args]);
+    const plan=parsePlan(raw), chosen=new Set(names);
+    const extra=plan.rows.filter(([n])=>!chosen.has(n));
+    const risk=plan.rows.filter(([n])=>group(n)>=2).map(([n])=>n);
+    const count=/^\( *\d+\/(\d+)\)/m.exec(raw);
+    if(!count||plan.rows.length!==Number(count[1])) throw Error('План разобран не полностью. Установка остановлена.\n'+raw);
+    const skipped=names.filter(n=>!plan.rows.some(r=>r[0]===n));
+    function confirm(){
+     ui.showModal('План изменений · '+plan.rows.length,[
+      cards([['Выбрано',names.length],['Зависимости',extra.length],['Загрузка',plan.download],['Изменение места',plan.space],['Свободно',size(stats[0]*1024)]]),
+      E('p',{},[txt('По плану с зависимостями · '+breakdown(plan.rows.map(r=>r[0])))]),
+      E('strong',{},[txt(hidden?'Включены скрытые фильтром пакеты: '+hidden+'.':'')]),
+      E('p',{},[txt('APK проверил зависимости. Копия перед установкой: '+locationText()+'. Автоотката нет.')]),
+      E('strong',{},[txt(risk.length?'⚠ Возможна потеря доступа. Проверьте '+risk.join(', '):'')]),
+      E('p',{},[txt(skipped.length?'Без изменений по плану: '+skipped.join(', '):'')]),
+      table(['Пакет','Было','Будет','Категория'],plan.rows.map(([n,a,b])=>[n+(chosen.has(n)?'':' · зависимость'),a,b,badge(n)])),
+      details('Технический вывод APK',raw),
+      bar(button('Отмена',()=>ui.hideModal()),action('Создать и скачать копию',()=>{
+       ui.hideModal();task('Копирование',async()=>{await execute(['snapshot']);await download();return confirm;});
+      }),action(add?'Установить':'Обновить',()=>{
+       ui.hideModal();
+       task('Применение пакетов',async()=>{
+        show('Если связь прервётся, проверьте историю перед повтором.');
+        try {
+         last=await execute(['apply',...args]);
+         removeSelection(add,names);
+         const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
+         network=checks.find(l=>l.startsWith('После:'))||'';
+         show(['APK завершил операцию. Изменений по плану: '+plan.rows.length,...checks].join('\n'),last);
+        } finally {tab=1;await reload();draw();}
+       },true);
+      },true))
+     ]);
+    }
+    return confirm;
+   },true);
+  }
+  function categoryHint(){
+   const help=[
+    'Обычные — переводы и прочие компоненты, для которых не определена особая роль. Риск всё равно зависит от их зависимостей.',
+    'Интерфейс — части веб-панели. Обновление может временно нарушить отображение страниц или управление настройками.',
+    'Сеть — службы подключения, маршрутизации, беспроводного доступа и удалённого управления. Возможен обрыв связи.',
+    'Критические — основа системы, драйверы и ключевые библиотеки. Выбираются вручную, замена ядра заблокирована.'
+   ];
+   const tip=E('span',{id:'batchpkg-tip',role:'tooltip',style:'position:absolute;z-index:1000;top:calc(100% + 6px);right:0;width:min(24rem,78vw);padding:.9rem 1rem;border-radius:.6rem;background:#202529;color:#f4f6f7;box-shadow:0 6px 22px #0005;font-size:13px;line-height:1.55;white-space:normal;text-align:left'},help.map(s=>E('span',{style:'display:block;margin:.4em 0'},[txt(s)])));
+   function shape(tag,attrs){
+    const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+    return node;
+   }
+   const mark=shape('svg',{viewBox:'0 0 24 24',width:22,height:22,preserveAspectRatio:'xMidYMid meet',
+    'aria-hidden':'true',style:'display:block;flex:none;width:22px!important;height:22px!important;pointer-events:none'});
+   mark.append(shape('circle',{cx:12,cy:12,r:10,fill:'none',stroke:'currentColor','stroke-width':1.7}),
+    shape('circle',{cx:12,cy:7.6,r:1.35,fill:'currentColor'}),
+    shape('path',{d:'M12 11v6',fill:'none',stroke:'currentColor','stroke-width':2.2,'stroke-linecap':'round'}));
+   const icon=E('button',{type:'button','aria-label':'Описание категорий','aria-describedby':'batchpkg-tip',
+    style:'all:unset;display:inline-grid!important;place-items:center;cursor:help;box-sizing:border-box!important;width:32px!important;height:32px!important;min-width:32px!important;min-height:32px!important;padding:0!important;border:none!important;background:transparent!important;outline:revert;color:inherit'},[mark]);
+   const wrapper=E('span',{style:'position:relative;display:inline-flex;flex:0 0 32px;align-items:center'},[icon,tip]);
+   function visible(on){
+    tip.hidden=!on;
+    if(on&&icon.getBoundingClientRect){
+     const x=icon.getBoundingClientRect().right;
+     tip.style.right=Math.min(0,x-tip.offsetWidth-12)+'px';
+    }
+   }
+   visible(false);
+   wrapper.onmouseenter=icon.onfocus=()=>visible(true);
+   wrapper.onmouseleave=icon.onblur=()=>visible(false);
+   icon.onclick=()=>visible(true);
+   icon.onkeydown=e=>{if(e.key==='Escape') visible(false);};
+   return wrapper;
+  }
+  function suggest(){
+   const names=missing.slice();
+   const chosen=new Set();
+   const submit=action('Добавить в исключения',()=>{
+    if(!chosen.size) return;
+    ui.hideModal();
+    task('Исключения',async()=>{
+     await execute(['suggest',...chosen]);removeSelection(false,chosen);removeSelection(true,chosen);
+     await reload();draw();show('Добавлено в исключения: '+chosen.size+'. Вернуть пакеты можно на вкладке «Исключения».');
+    });
+   },true,true);
+   const boxes=names.map(n=>{
+    const cb=E('input',{type:'checkbox','aria-label':n});
+    cb.onchange=()=>{if(cb.checked) chosen.add(n);else chosen.delete(n);submit.disabled=!chosen.size;};
+    return cb;
+   });
+   ui.showModal('Пакеты без совпадений',[
+    E('p',{},[txt('В индексах нет установленной версии, APK не предлагает обновления. Причиной может быть сторонняя сборка или неполный индекс. Выбранные пакеты перестанут проверяться, даже если вновь появятся в репозитории. Установленные файлы сохранятся.')]),
+    button('Выбрать все',()=>boxes.forEach(cb=>{cb.checked=true;cb.onchange();})),
+    table(['Выбор','Пакет','Версия'],names.map((n,i)=>[boxes[i],n,installed.get(n).version])),
+    bar(button('Отмена',()=>ui.hideModal()),submit)
+   ]);
+  }
+  function offer(){
+   if(!missing.length||readonly) return;
+   panel.append(bar(txt('Без совпадений и обновлений: '+missing.length+'.'),button('Выбрать для исключения',suggest)));
+  }
+  function storagePicker(){
+   const choices=[['ram','Оперативная память · /tmp'],...drives];
+   if(!choices.some(([key])=>key===storeKey)) choices.push([storeKey,'Сохранённый диск недоступен']);
+   const picker=select(choices,storeKey,()=>{});
+   picker.disabled=readonly;
+   panel.append(E('h3',{},[txt('Хранилище резервных копий')]),
+    bar(picker,action('Сохранить место',()=>task('Выбор хранилища',async()=>{
+     await execute(['destination',picker.value]);await settings();draw();show('Место сохранения: '+locationText());
+    }),true),button('Обновить диски',()=>open(tab))),
+    E('p',{},[txt('Для ручных и автоматических копий: '+locationText())]),
+    E('p',{},[txt('Подключите доверенный диск с записью в /mnt или /media. Для архивов нужна закрытая папка владельца root. При отключении диска установка остановится.')]));
+  }
+  function packages(){
+   const add=tab===3, list=tab===2||tab===4;
+   const source=tab===1?updates:add?catalog:installed;
+   const all=(tab===4?[...held]:[...source.keys()]).filter(n=>!add||!installed.has(n));
+   const saved=list?[]:readSelection(add);
+   const selected=new Set(saved.filter(([n,v])=>v!=null&&v===fingerprint(add,n)).map(([n])=>n));
+   const stale=saved.length-selected.size;
+   const summary=E('div',{'aria-live':'polite'});
+   let persistent=true, only=false;
+   function save(){
+    if(!list&&!readonly) persistent=writeSelection(add,[...selected].map(n=>[n,fingerprint(add,n)]));
+   }
+   if(stale) save();
+   const search=E('input',{type:'search',placeholder:'Имя, список имён или описание','aria-label':'Поиск пакетов'});
+   search.onpaste=e=>{
+    const v=e.clipboardData?.getData('text');
+    if(v&&/[\r\n]/.test(v)){
+     e.preventDefault();
+     search.setRangeText(v.trim().replace(/[\r\n]+/g,', '),search.selectionStart,search.selectionEnd,'end');
+     find();
+    }
+   };
+   const info=E('strong'), grid=E('div'), head=E('input',{type:'checkbox','aria-label':'Выбрать найденные без критических'});
+   let page=0, category=-1,filtered=[],key=0,asc=true;
+   const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],-1,v=>{category=+v;find();});
+   const per=select([25,50,100,0].map(v=>[v,v||'Все строки']),pageSize,v=>{pageSize=+v;page=0;renderPage();});
+   const prev=button('←',()=>{page--;renderPage();}), next=button('→',()=>{page++;renderPage();});
+   const hiddenCount=()=>selected.size-filtered.reduce((sum,n)=>sum+Number(selected.has(n)),0);
+   const review=action('Проверить выбранные',()=>preview(add,[...selected],hiddenCount()),true);
+   const selectedOnly=button('Только выбранные',()=>{
+    only=!only;
+    if(only){search.value='';filter.value='-1';category=-1;}
+    find();
+   });
+   const eligible=n=>!held.has(n)&&group(n)<3&&n!=='kernel';
+   const allowed=all.filter(eligible);
+   const every=action('Обновить все ('+allowed.length+')',()=>preview(false,allowed));
+   const bytes=n=>source.get(n)?.[list?'installed-size':'file-size'];
+   const available=n=>(add?catalog:updates).get(n);
+   const value=n=>[n,group(n),installed.get(n)?.version||'',available(n)?.version||'',bytes(n)??-1][key];
+   const collator=new Intl.Collator('ru',{numeric:true});
+   const pageCount=()=>pageSize?Math.max(1,Math.ceil(filtered.length/pageSize)):1;
+   function count(){
+    info.textContent='Найдено '+filtered.length+' из '+all.length+(list?'':' · Выбрано '+selected.size)+' · Стр. '+(page+1)+'/'+pageCount();
+    review.disabled=readonly||!selected.size;
+    if(!list){
+     selectedOnly.disabled=!only&&!selected.size;
+     selectedOnly.textContent=only?'Показать все':'Только выбранные';
+     selectedOnly.setAttribute('aria-pressed',String(only));
+     const names=[...selected];
+     let total=0,unknown=0;
+     for(const n of names){const b=bytes(n);if(b==null||!Number.isFinite(+b)) unknown++;else total+=Number(b);}
+     const caption=selected.size?'Выбрано '+selected.size+' · Скрыто фильтром '+hiddenCount()+' · Загрузка без зависимостей ≈ '+size(total)+(unknown?' + нет размера для '+unknown:''):'';
+     const lines=[];
+     if(caption) lines.push(E('strong',{},[txt(caption)]),E('div',{},[txt(breakdown(names))]));
+     if(!persistent) lines.push(txt('Хранилище браузера недоступно. Выбор сохранится до перезагрузки страницы.'));
+     summary.replaceChildren(...lines);
+    }
+    every.disabled=readonly||only||!allowed.length||category!==-1||!!search.value.trim();
+    const pool=filtered.filter(eligible);
+    head.disabled=readonly||!pool.length||(add&&!only&&!search.value.trim()&&category===-1);
+    head.checked=!!pool.length&&pool.every(n=>selected.has(n));
+    head.indeterminate=!head.checked&&pool.some(n=>selected.has(n));
+   }
+   function choose(items,yes){
+    items.forEach(n=>{if(eligible(n)){if(yes) selected.add(n);else selected.delete(n);}});
+    changed();
+   }
+   function changed(){
+    save();
+    if(only) find();else renderPage();
+   }
+   head.onchange=()=>choose(filtered,head.checked);
+   function find(){
+    const q=search.value.toLowerCase().trim();
+    const phrase=q.length>1&&q.startsWith('"')&&q.endsWith('"');
+    const words=phrase?[q.slice(1,-1)]:[...new Set(q.split(/[\s,;]+/).filter(Boolean))];
+    const multi=words.length>1;
+    const exact=new Set(), parts=[];
+    for(const word of words){
+     if(word.startsWith('=')) exact.add(word.slice(1));
+     else if(multi&&source.has(word)) exact.add(word);
+     else parts.push(word);
+    }
+    filtered=all.filter(n=>{
+     if((only&&!selected.has(n))||(category>=0&&group(n)!==category)) return false;
+     const name=n.toLowerCase();
+     if(!q||exact.has(name)) return true;
+     if(!words.length) return false;
+     const haystack=multi?name:name+' '+(source.get(n)?.description||'').toLowerCase();
+     return parts.some(part=>haystack.includes(part));
+    });
+    filtered.sort((a,b)=>(asc?1:-1)*collator.compare(value(a),value(b)));
+    page=0;renderPage();
+   }
+   function renderPage(){
+    count();prev.disabled=page===0;next.disabled=page+1>=pageCount();
+    const columns=add?[0,1,3,4]:[0,1,2,3,4];
+    const labels=['Пакет','Категория','Установлено','Доступно',list?'На диске':'Загрузка'];
+    const headers=columns.map(i=>button(labels[i]+(i===key?(asc?' ↑':' ↓'):''),()=>{
+     asc=key===i?!asc:true;key=i;find();
+    }));
+    if(!list) headers.unshift(head);
+    headers.push('Исключения');
+    const pageRows=pageSize?filtered.slice(page*pageSize,(page+1)*pageSize):filtered;
+    const rows=pageRows.map(n=>{
+     const title=E('span',{title:source.get(n)?.description||''},[txt(n)]);
+     const cells=[title,badge(n),installed.get(n)?.version||'—',[...(available(n)?.versions||[])].join(', ')||'—',size(bytes(n))];
+     const row=columns.map(i=>cells[i]);
+     if(!list){
+      const cb=E('input',{type:'checkbox','aria-label':n});
+      cb.disabled=readonly||held.has(n)||n==='kernel';
+      cb.checked=selected.has(n);
+      cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);save();if(only) find();else count();};
+      row.unshift(cb);
+     }
+     row.push(action(held.has(n)?'Вернуть':'Исключить',()=>toggle(n)));
+     return row;
+    });
+    grid.replaceChildren(rows.length?table(headers,rows):E('p',{},[txt('В этом списке ничего нет. Проверьте фильтр и индексы.')]));
+   }
+   search.oninput=find;
+   panel.append(bar(search,filter,categoryHint(),per));
+   panel.append(E('small',{},[txt('Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.')]));
+   if(stale) panel.append(E('p',{},[txt('Сняты отметки для пакетов с изменившейся версией или доступностью: '+stale)]));
+   if(tab===1) offer();
+   if(!list){
+    const choices=bar(
+     selectedOnly,action('Очистить выбор',()=>{selected.clear();only=false;changed();}),review);
+    if(!add) choices.append(action('Выбрать обычные',()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);}),every);
+    panel.append(choices,summary,E('p',{},[txt((add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка в заголовке действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.'))]));
+   }
+   panel.append(bar(prev,info,next),grid);
+   find();
+  }
+  function options(){
+   storagePicker();
+   const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':'Резерв МиБ'});
+   const track=select([['stable','Stable'],['development','Development']],stats[4],()=>{});
+   panel.append(E('h3',{},[txt('Параметры APK')]),
+    bar(txt('Оставлять свободно, МиБ'),field,txt('Канал приложения'),track,action('Сохранить',()=>task('Настройки',async()=>{
+     await execute(['settings',field.value,track.value]);await settings();versionInfo='';draw();show('Настройки сохранены');
+    }),true)),
+    E('h3',{},[txt('luci-app-batchpkg · '+VERSION)]),
+    bar(E('a',{href:'https://github.com/Yrasoff/luci-app-batchpkg',target:'_blank',rel:'noopener'},[txt('Yrasoff/luci-app-batchpkg')]),
+     txt('Сохранённый канал: '+stats[4]),action('Проверить обновления',()=>task('Проверка GitHub',async()=>{
+      versionInfo='';draw();
+      const info=(await execute(['check'])).trim();
+      if(!/^\d+\.\d+\.\d+ [a-f0-9]{64} (stable|development) (https|usign)$/.test(info)) throw Error('Некорректный ответ проверки. Обновите страницу через Ctrl+F5.');
+      versionInfo=info;notice.replaceChildren();draw();
+     }))));
+   if(!versionInfo) return;
+   const [latest,hash,channel,mode]=versionInfo.split(' ');
+   if(!newer(latest)){panel.append(E('p',{},[txt('Версия канала '+latest+'. Новых версий нет.')]));return;}
+   const trust=mode==='usign'?'Роутер проверит SHA-256 и подпись usign по установленному ключу.':
+    'Установщик и SHA-256 поступают из одного репозитория GitHub. Проверка подписи не настроена.';
+   const update=action('Обновить приложение',()=>{
+    ui.showModal('Установить '+latest+'?',[
+     E('p',{},[txt('Источник — Yrasoff/luci-app-batchpkg · '+channel+'. '+trust)]),
+     E('p',{},[txt('После проверки роутер сохранит копию настроек и запустит установщик с правами root. Сеанс LuCI может завершиться.')]),
+     bar(button('Отмена',()=>ui.hideModal()),action('Установить версию '+latest,()=>{
+      ui.hideModal();task('Обновление приложения',async()=>{
+       await execute(['selfupdate',latest,hash,channel,mode]);
+       versionInfo='';
+       panel.replaceChildren();
+       const live=liveVersion(await read('info'));
+       if(live!==latest) throw Error('Ожидалась версия '+latest+', на роутере '+(live||'версия неизвестна')+'. Проверьте состояние по SSH перед повтором.');
+       show('Установлена версия '+live+'. Перезагрузка LuCI…');
+       window.location.reload();
+      },true);
+     },true))
+    ]);
+   },true);
+   panel.append(E('p',{},[txt('Доступна версия '+latest+'. '+trust)]),bar(update),details('SHA-256 установщика',hash));
+  }
+  function open(i){
+   return task('Загрузка',async()=>{
+    if(i===3&&!catalog) catalog=indexed(await query('catalog'));
+    if(i===6) report=await read('history');
+    if([0,4,5,7].includes(i)) await settings();
+    tab=i;notice.replaceChildren();draw();
+   });
+  }
+  function draw(){
+   header.replaceChildren(cards([['Обновления',updates.size],['Установлено',installed.size],['Исключения',held.size],['Свободно на /',size(stats[0]*1024)]]),
+    bar(action('Обновить списки',()=>refresh(true),true),button('Перечитать',()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
+   nav.replaceChildren(bar(...tabs.map((label,i)=>button(label,()=>open(i),tab===i))));
+   panel.replaceChildren();
+   if(tab===0){
+    panel.append(cards(groups.map((g,i)=>[g,[...updates.keys()].filter(n=>group(n)===i).length])),
+     bar(button('Проверить сеть',diagnose)),block(network||'Проверка сети ещё не выполнялась.'),
+     details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
+     details('Без совпадения и обновлений ('+missing.length+')',missing.join('\n')||'Нет'));
+    offer();
+   } else if(tab<=4) packages();
+   else if(tab===5){
+    storagePicker();
+    panel.append(E('h3',{},[txt('Последняя копия конфигурации')]),
+     E('p',{},[txt('Архив содержит пароли и ключи. '+(storeKey==='ram'?'В памяти остаётся одна копия до перезагрузки.':'На диске создаются отдельные архивы с датой и временем. Старые копии не удаляются.'))]),
+     bar(txt(+stats[5]?size(stats[5]):'Пока нет доступной копии'),action('Создать копию',()=>snapshot(false),true,!ready),
+     action('Скачать архив',()=>task('Скачивание',download),false,!ready||!+stats[5])));
+   }
+   else if(tab===6) panel.append(bar(button('Обновить журнал',()=>open(6)),txt('Последние 40 записей до перезагрузки')),block(report||'Нет записей'),details('Последний вывод APK на странице',last||'Нет данных'));
+   else options();
+  }
+  panel.append(action('Обновить списки',()=>refresh(true)),button('Перечитать',()=>refresh(false)));
+  refresh(false);
+  return root;
+ }
+});
+END_BATCHPKG
+ chmod 644 /www/luci-static/resources/view/batchpkg.js.new
+ mv -f /www/luci-static/resources/view/batchpkg.js.new /www/luci-static/resources/view/batchpkg.js
+ ln -sf batchpkg.js /www/luci-static/resources/view/batchpkg_v0_5_2.js
+ test -s /www/luci-static/resources/view/batchpkg_v0_5_2.js
+ mkdir -p /usr/share/luci/menu.d
+ cat >/usr/share/luci/menu.d/luci-app-batchpkg.json.new <<'END_BATCHPKG'
+{
+ "admin/system/batchpkg": {
+  "title": "Пакеты группой",
+  "order": 12,
+  "action": {"type":"view","path":"batchpkg_v0_5_2"},
+  "depends": {"acl":["luci-app-batchpkg"],"fs":{"/usr/bin/apk":"executable"}}
+ }
+}
+END_BATCHPKG
+ chmod 644 /usr/share/luci/menu.d/luci-app-batchpkg.json.new
+ mv -f /usr/share/luci/menu.d/luci-app-batchpkg.json.new /usr/share/luci/menu.d/luci-app-batchpkg.json
+
+ ;;
+*) exit 2 ;;
+esac
+rm -f /tmp/luci-indexcache*
+/etc/init.d/rpcd restart
+echo 'Готово. Войдите в LuCI заново и обновите страницу.'

@@ -3,6 +3,16 @@ import json, os, subprocess
 base=Path(__file__).resolve().parents[1]
 files={('/www/'+str(p.relative_to(base/'htdocs')) if 'htdocs' in p.parts else '/'+str(p.relative_to(base/'root'))):p for part in ['root','htdocs'] for p in sorted((base/part).rglob('*')) if p.name!='Makefile' and p.is_file() and p.suffix in ('.js','.json','')}
 assert len(files)==4
+view='/www/luci-static/resources/view/batchpkg.js'
+menu='/usr/share/luci/menu.d/luci-app-batchpkg.json'
+version=(base/'Makefile').read_text().split('PKG_VERSION:=')[1].splitlines()[0]
+module='batchpkg_v'+version.replace('.','_')
+assert json.loads(files[menu].read_text())['admin/system/batchpkg']['action']['path']==module
+assert "const VERSION='"+version+"';" in files[view].read_text()
+assert 'version='+version+'\n' in files['/usr/libexec/batchpkg'].read_text()
+alias=str(Path(view).with_name(module+'.js'))
+files[menu]=files.pop(menu)
+
 pub=base/'root/usr/share/batchpkg/release.pub'
 secret=os.environ.get('BATCHPKG_SIGN_KEY')
 if pub.exists() or secret:
@@ -18,6 +28,7 @@ set -eu
 case "${1:-install}" in
 remove)
 """
+script+=f' rm -f {alias}\n'
 for name in files: script+=f' rm -f {name}\n'
 script+="""
  ;;
@@ -29,6 +40,8 @@ install)
 for name,p in files.items():
  if p.suffix=='.json':json.loads(p.read_text())
  script+=f" mkdir -p {Path(name).parent}\n cat >{name}.new <<'END_BATCHPKG'\n{p.read_text()}END_BATCHPKG\n chmod {755 if not p.suffix else 644} {name}.new\n mv -f {name}.new {name}\n"
+ if name==view:
+  script+=f" ln -sf batchpkg.js {alias}\n test -s {alias}\n"
 script+="""
  ;;
 *) exit 2 ;;
@@ -37,11 +50,11 @@ rm -f /tmp/luci-indexcache*
 /etc/init.d/rpcd restart
 echo 'Готово. Войдите в LuCI заново и обновите страницу.'
 """
-(base/'batchpkg-0.5.1.sh').write_text(script, encoding='utf-8')
+(base/f'batchpkg-{version}.sh').write_text(script, encoding='utf-8')
 from hashlib import sha256
 channels=base/'channels'
 channels.mkdir(exist_ok=True)
-installer=base/'batchpkg-0.5.1.sh'
+installer=base/f'batchpkg-{version}.sh'
 installer.chmod(0o755)
 if secret:
  sig=str(installer)+'.sig'
@@ -50,4 +63,4 @@ if secret:
 elif Path(str(installer)+'.sig').exists():
  raise SystemExit('Stale signature for unsigned release')
 for name in ['stable','development']:
- (channels/(name+'.txt')).write_text('0.5.1 '+sha256(installer.read_bytes()).hexdigest()+'\n')
+ (channels/(name+'.txt')).write_text(version+' '+sha256(installer.read_bytes()).hexdigest()+'\n')

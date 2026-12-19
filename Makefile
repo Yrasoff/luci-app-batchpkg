@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-batchpkg
-PKG_VERSION:=0.5.1
+PKG_VERSION:=0.5.2
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
@@ -27,6 +27,7 @@ endef
 define Package/luci-app-batchpkg/install
 	$(INSTALL_DIR) $(1)/www
 	$(CP) ./htdocs/* $(1)/www/
+	ln -s batchpkg.js $(1)/www/luci-static/resources/view/batchpkg_v$(subst .,_,$(PKG_VERSION)).js
 	$(CP) ./root/* $(1)/
 	$(INSTALL_BIN) ./root/usr/libexec/batchpkg $(1)/usr/libexec/batchpkg
 endef

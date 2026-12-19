@@ -11,6 +11,8 @@ let downloaded=false;Element.prototype.click=function(){if(this.tag==='a')downlo
 const main=new Element('main'), dialog=new Element('aside');
 global.document={createElementNS:(ns,t)=>new Element(t),createTextNode:s=>s,createElement:t=>new Element(t),querySelector:t=>t==='aside'?dialog:main};
 global.window=global;
+let reloads=0;
+window.location={reload:()=>{reloads++;}};
 const storage=new Map();
 global.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
 
@@ -27,10 +29,11 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const data={info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.5.1 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.5.2 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const fs={exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
+  if(cmd==='info') return 'batchpkg='+(data.live||'0.5.2')+' '+data.info;
   calls.push(args);
   if(cmd==='suggest') data.info='disk\n'+args.slice(1).join('\n');
   if(cmd==='destination') data.storage=op+' yes batchpkg-123456\n'+op+' /mnt/Disk One\n';
@@ -97,17 +100,22 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  global.setTimeout=original;
  await click('История');await click('Настройки');await click('Проверить обновления');
  assert(contains('Новых версий нет.'));
- data.check='0.5.2 '+'b'.repeat(64)+' stable https';
+ data.check='0.5.3 '+'b'.repeat(64)+' stable https';
  await click('Проверить обновления');
  assert(!elements().some(n=>n.tag==='input'&&n.type==='text'));
  assert(contains('Проверка подписи не настроена'));
  await click('Обновить приложение');await click('Отмена');
  assert(!calls.some(x=>x[0]==='selfupdate'));
- await click('Обновить приложение');await click('Установить версию 0.5.2');
- assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.5.2','b'.repeat(64),'stable','https']);
- data.check='0.5.3 '+'c'.repeat(64)+' stable usign';
+ await click('Обновить приложение');await click('Установить версию 0.5.3');
+ assert.equal(reloads,0);assert(contains('Ожидалась версия'));
+ await click('Настройки');await click('Проверить обновления');
+ data.live='0.5.3';
+ await click('Обновить приложение');await click('Установить версию 0.5.3');
+ assert.equal(reloads,1);delete data.live;await click('Настройки');
+ assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.5.3','b'.repeat(64),'stable','https']);
+ data.check='0.5.4 '+'c'.repeat(64)+' stable usign';
  await click('Проверить обновления');assert(contains('подпись usign'));
- data.check='0.5.3 bad stable https';await click('Проверить обновления');
+ data.check='0.5.4 bad stable https';await click('Проверить обновления');
  assert(!find('Обновить приложение'));
  assert.equal(storage.size,0);
  await click('Обновления');
