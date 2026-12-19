@@ -27,10 +27,24 @@ return view.extend({
  handleSave:null, handleSaveApply:null, handleReset:null,
  render:function() {
   const panel = E('div'), log = E('pre',{style:'white-space:pre-wrap;max-height:22em;overflow:auto'});
-  const root = E('div',{},[E('h2',{},'Пакеты группой'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. Метка ⚠ указывает на возможное влияние на систему или сеть.'),panel,log]);
+  const root = E('div',{},[E('h2',{},'Пакеты группой · 0.2.0'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. Метка ⚠ указывает на возможное влияние на систему или сеть.'),panel,log]);
   const readonly = !L.hasViewPermission();
+  const read=key=>fs.exec_direct(helper,[key],'text');
+  let held=new Set(), storage='';
+  async function settings() {
+   const lines=(await read('info')).trim().split('\n');
+   storage=lines.shift();
+   held=new Set(lines.filter(Boolean));
+  }
+  function toggle(name,add) {
+   return task('Сохранение исключений',async()=>{
+    await execute([held.has(name)?'unhold':'hold',name]);
+    await settings(); draw(add);
+   });
+  }
   let current, updates, catalog, busy=false;
   async function reload() {
+   await settings();
    const installed = await query('installed');
    const newer = await query('updates');
    current = new Map(installed.map(p=>[p.name,p.version]));
@@ -40,11 +54,13 @@ return view.extend({
   async function task(message, fn) {
    if (busy) return;
    busy=true;
-   ui.showModal(message,[E('p',{'class':'spinning'},'Дождитесь завершения операции…')]);
+   const status=E('p',{'class':'spinning'},'Дождитесь завершения операции…');
+   ui.showModal(message,[status]);
+   const timer=setInterval(()=>read('progress').then(v=>{if(v) status.textContent=v;}).catch(()=>{}),1200);
    let next;
    try { next=await fn(); }
    catch(err) { log.textContent = message + ' — ' + err.message + '\n' + log.textContent; }
-   finally { busy=false; ui.hideModal(); }
+   finally { clearInterval(timer); busy=false; ui.hideModal(); }
    if (typeof next === 'function') next();
   }
   function refresh(sync) {
@@ -86,6 +102,14 @@ return view.extend({
      if (!catalog) catalog=await query('catalog');
      draw(true);
     }),add)));
+   panel.append(bar(E('strong',{},[txt(storage)]),button('История',()=>task('История',async()=>{
+    log.textContent=(await read('history'))||'Операций пока нет';
+   }))));
+   if (held.size) {
+    const list=bar(txt('Исключены'));
+    held.forEach(n=>list.append(readonly?txt(n):button(n+' ×',()=>toggle(n,add))));
+    panel.append(list);
+   }
    if (!current) return;
    const rows=new Map();
    for (const p of (add?catalog:updates)) {
@@ -97,8 +121,9 @@ return view.extend({
    const search=E('input',{type:'search',placeholder:'Название или описание'});
    const info=E('strong'), grid=E('div',{style:'overflow:auto'});
    const review=button('Проверить выбранные',()=>preview(add,[...selected]),true);
-   const every=button('Обновить все ('+all.length+')',()=>preview(false,all));
-   every.disabled=readonly||!all.length;
+   const allowed=all.filter(n=>!held.has(n));
+   const every=button('Обновить все ('+allowed.length+')',()=>preview(false,allowed));
+   every.disabled=readonly||!allowed.length;
    let page=0, filtered=all;
    const prev=button('←',()=>{page--; renderPage();});
    const next=button('→',()=>{page++; renderPage();});
@@ -110,23 +135,24 @@ return view.extend({
     count();
     prev.disabled=!page;
     next.disabled=(page+1)*50>=filtered.length;
-    const table=E('table',{'class':'table'},[E('tr',{'class':'tr'},['Выбор','Пакет',add?'Описание':'Установлено','Доступно'].map(v=>E('th',{'class':'th'},[txt(v)])))]);
+    const table=E('table',{'class':'table'},[E('tr',{'class':'tr'},['Выбор','Пакет',add?'Описание':'Установлено','Доступно','Исключения'].map(v=>E('th',{'class':'th'},[txt(v)])))]);
     for (const name of filtered.slice(page*50,page*50+50)) {
      const item=rows.get(name);
      const cb=E('input',{type:'checkbox','aria-label':name});
+     cb.disabled=held.has(name)||readonly;
      cb.checked=selected.has(name);
      cb.onchange=()=>{if(cb.checked) selected.add(name); else selected.delete(name); count();};
-     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', '))].map(v=>E('td',{'class':'td'},[v]))));
+     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', ')),readonly?txt(''):button(held.has(name)?'Вернуть':'Исключить',()=>toggle(name,add))].map(v=>E('td',{'class':'td'},[v]))));
     }
     grid.replaceChildren(filtered.length?table:E('p',{},'Список пуст. Проверьте фильтр и обновите списки репозиториев.'));
    }
    search.oninput=()=>{
     const q=search.value.toLowerCase().trim();
     filtered=all.filter(n=>(n+' '+rows.get(n).description).toLowerCase().includes(q));
-    page=0; every.disabled=readonly||!!q||!all.length; renderPage();
+    page=0; every.disabled=readonly||!!q||!allowed.length; renderPage();
    };
    const actions=bar(search,button('Очистить выбор',()=>{selected.clear();renderPage();}),review);
-   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!sensitive.test(n)) selected.add(n);});renderPage();}),every);
+   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!held.has(n)&&!sensitive.test(n)) selected.add(n);});renderPage();}),every);
    panel.append(actions,bar(prev,info,next),grid);
    renderPage();
   }

@@ -11,7 +11,7 @@ const main=new Element('main'), dialog=new Element('aside');
 global.document={createTextNode:s=>s,createElement:t=>new Element(t),querySelector:t=>t==='aside'?dialog:main};
 global.window=global;
 (async()=>{
-const code=require('fs').readFileSync('luci-app-batchpkg/htdocs/luci-static/resources/view/batchpkg.js','utf8');
+const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpkg.js','utf8');
  const E=(tag,attrs={},children=[])=>{
  const el=document.createElement(tag);
  for(const [k,v] of Object.entries(attrs)) typeof v==='function'?el.addEventListener(k,v):el.setAttribute(k,v);
@@ -20,7 +20,7 @@ const code=require('fs').readFileSync('luci-app-batchpkg/htdocs/luci-static/reso
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const arr=Array.from({length:53},(_,i)=>({name:i?'test'+i:'kmod-usb',version:'2'}));
  window.calls=[];
- const fs={exec_direct:async(path,args)=>{calls.push(args);return ({installed:arr.map(x=>({...x,version:'1'})),updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}]})[args[0]]||'ok\nBATCHPKG_STATUS=0\n'}};
+ const fs={exec_direct:async(path,args)=>{calls.push(args);return ({info:'disk',installed:arr.map(x=>({...x,version:'1'})),updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}]})[args[0]]||'ok\nBATCHPKG_STATUS=0\n'}};
  document.querySelector('main').append(new Function('view','E','fs','ui','L',code)({extend:x=>x},E,fs,ui,{hasViewPermission:()=>true}).render());
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function click(label){

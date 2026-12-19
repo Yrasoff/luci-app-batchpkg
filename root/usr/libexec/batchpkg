@@ -1,32 +1,100 @@
 #!/bin/sh
 export LC_ALL=C
 umask 077
-fail() { echo "$1"; exit 1; }
+state=/tmp/luci-batchpkg
+holds=/etc/batchpkg.excludes
+mkdir -p "$state" || exit 1
+free_kb() { df -Pk "$1" | awk 'END{print $4}'; }
+stage() { echo "$*" > "$state/progress"; }
+history() {
+ echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$state/history"
+ tail -n 40 "$state/history" > "$state/recent" && mv "$state/recent" "$state/history"
+}
+valid() {
+ case "$1" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9+._-]*) return 1;; esac
+}
+held() { [ -f "$holds" ] && grep -Fxq "$1" "$holds"; }
+toggle() {
+ [ "$#" = 2 ] && valid "$2" || return 2
+ [ ! -f "$holds" ] || awk -v n="$2" '$0!=n' "$holds" > "$holds.new" || return 1
+ [ -f "$holds" ] || : > "$holds.new" || return 1
+ [ "$1" != hold ] || echo "$2" >> "$holds.new" || return 1
+ mv "$holds.new" "$holds"
+}
+check_plan() {
+ awk '
+ /^\( *[0-9]+\/[0-9]+\)/ {
+   sub(/^\( *[0-9]+\/[0-9]+\) /,"")
+   if ($1 !~ /^(Installing|Upgrading|Replacing|Reinstalling)$/) exit 1
+   sub(/@.*/,"",$2)
+   print $2
+   n++
+ }
+ END { if (!n) exit 1 }' "$state/simulation" > "$state/names" || {
+   echo 'Нет изменений или план содержит удаление, понижение версии либо неизвестную операцию.'; return 1;
+ }
+ while read -r pkg; do
+   valid "$pkg" || return 2
+   if held "$pkg"; then echo "Зависимость исключена: $pkg"; return 1; fi
+ done < "$state/names"
+ free=$(free_kb /)
+ need=$(awk '/additional disk space will be used/ {
+   for(i=1;i<=NF;i++) if($i=="of") {
+     v=$(i-2); u=$(i-1)
+     if(u=="MiB") v*=1024; else if(u=="GiB") v*=1048576; else if(u=="B") v/=1024; else if(u!="KiB") exit 1
+     print int(v)+1; exit
+   }
+ } /disk space will be freed/ {print 0;exit}' "$state/simulation")
+ echo "Свободно на /: $free КиБ. Дополнительно по APK: ${need:-неизвестно} КиБ."
+ case "$free:$need" in *[!0-9:]*|:*|*:) echo 'Не удалось оценить место'; return 1;; esac
+ [ "$free" -ge "$((need+4096))" ] || { echo 'Не хватает места с резервом 4 МиБ'; return 1; }
+}
+transaction() {
+ case "$1" in add|upgrade) op=$1; shift ;; *) return 2;; esac
+ [ "$#" -gt 0 ] || return 2
+ for name do
+   valid "$name" || return 2
+   if held "$name"; then echo "Пакет исключён: $name"; return 1; fi
+ done
+ stage 'Проверка зависимостей и места'
+ apk --simulate -vv "$op" "$@" > "$state/simulation" 2>&1
+ rc=$?
+ cat "$state/simulation"
+ [ "$rc" = 0 ] || return "$rc"
+ check_plan || return 1
+ { printf '%s\n' "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
+ if [ "$action" = preview ]; then
+   mv "$state/request" "$state/confirmed"
+   return $?
+ fi
+ [ -s "$state/confirmed" ] && [ "$(cat "$state/request")" = "$(cat "$state/confirmed")" ] || { echo 'План изменился. Откройте его заново.'; return 1; }
+ rm -f "$state/confirmed" || return 1
+ stage 'Установка пакетов'
+ apk "$op" "$@"
+}
+run() {
+ case "$action" in
+  hold|unhold) toggle "$action" "$@" ;;
+  refresh) stage 'Обновление репозиториев'; apk update ;;
+  preview|apply) transaction "$@" ;;
+ esac
+}
 case "$1" in
  installed) exec apk query --fields name,version --format json --installed --from system '*' ;;
  updates) exec apk query --fields name,version --format json --upgradable --available '*' ;;
  catalog) exec apk query --fields name,version,description --format json --available '*' ;;
- refresh|preview|apply) action=$1; shift ;;
- *) fail 'Неизвестная операция' ;;
+ info) echo "Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
+       [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
+ history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
+ refresh|preview|apply|hold|unhold) action=$1; shift ;;
+ *) exit 2 ;;
 esac
-exec 9>/tmp/luci-batchpkg.lock
-flock -n 9 || fail 'Менеджер занят'
-run() {
- if [ "$action" = refresh ]; then
-   [ "$#" -eq 0 ] || return 2
-   apk update
-   return $?
- fi
- case "$1" in add|upgrade) op=$1; shift ;; *) return 2 ;; esac
- [ "$#" -gt 0 ] || return 2
- for name do
-   case "$name" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9+._-]*) return 2 ;; esac
- done
- apk --simulate "$op" "$@" || return $?
- if [ "$action" = apply ]; then
-   echo '--- Применение ---'
-   apk "$op" "$@"
- fi
-}
+exec 9>"$state/lock"
+flock -n 9 || { echo 'Менеджер занят'; exit 1; }
 run "$@" </dev/null 2>&1
-printf '\nBATCHPKG_STATUS=%s\n' "$?"
+rc=$?
+stage 'Завершено'
+case "$action" in
+ apply|refresh|hold|unhold) history "$action код=$rc $(printf '%s' "$*" | cut -c1-240)" ;;
+esac
+printf '\nBATCHPKG_STATUS=%s\n' "$rc"
