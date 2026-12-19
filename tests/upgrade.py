@@ -51,7 +51,7 @@ esac''')
         cached = (view / 'batchpkg.js').read_text()
         assert f"const VERSION='{old}'" in cached
         args = [helper,'selfupdate',version,digest]
-        if old=='0.5.1':
+        if old in ('0.5.1','0.5.2'):
             args.extend(['stable','https'])
         result = subprocess.check_output(args, env=env, text=True)
         assert 'BATCHPKG_STATUS=0' in result, result
@@ -63,5 +63,5 @@ esac''')
         assert (root / 'etc/batchpkg.excludes').read_text() == 'keep-me\n'
         print(old,'->',version,'OK')
 
-for v in ('0.4.1','0.5.0','0.5.1'):
+for v in ('0.4.1','0.5.0','0.5.1','0.5.2'):
     upgrade(v)

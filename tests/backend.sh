@@ -84,18 +84,18 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.5.3
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.5.4
 check 0 check
-echo "$out" | grep -q '^0.5.3 .* stable https$'
-check 1 selfupdate 0.5.3 "$HASH" development https
-check 1 selfupdate 0.5.3 "$HASH" stable usign
-check 1 selfupdate 0.5.3 incorrect stable https
+echo "$out" | grep -q '^0.5.4 .* stable https$'
+check 1 selfupdate 0.5.4 "$HASH" development https
+check 1 selfupdate 0.5.4 "$HASH" stable usign
+check 1 selfupdate 0.5.4 incorrect stable https
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH" stable https
 echo '#' >> "$d/future"
-check 1 selfupdate 0.5.3 "$HASH" stable https
+check 1 selfupdate 0.5.4 "$HASH" stable https
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.5.3 "$HASH" stable https
+check 0 selfupdate 0.5.4 "$HASH" stable https
 grep -q updated "$d/done"
 rm "$d/done"
 echo test > "$d/release.pub"
@@ -105,14 +105,14 @@ cat > "$d/usign" <<'MOCK'
 MOCK
 chmod +x "$d/usign"
 check 0 check
-echo "$out" | grep -q '^0.5.3 .* stable usign$'
-check 1 selfupdate 0.5.3 "$HASH" stable https
-check 1 selfupdate 0.5.3 "$HASH" stable usign
+echo "$out" | grep -q '^0.5.4 .* stable usign$'
+check 1 selfupdate 0.5.4 "$HASH" stable https
+check 1 selfupdate 0.5.4 "$HASH" stable usign
 echo invalid > "$d/mock.sig"
-check 1 selfupdate 0.5.3 "$HASH" stable usign
+check 1 selfupdate 0.5.4 "$HASH" stable usign
 test ! -f "$d/done"
 echo verified > "$d/mock.sig"
-check 0 selfupdate 0.5.3 "$HASH" stable usign
+check 0 selfupdate 0.5.4 "$HASH" stable usign
 grep -q updated "$d/done"
 echo 'update tests OK'
 check 2 suggest extra0 '../bad'

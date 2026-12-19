@@ -4,12 +4,64 @@
 'require ui';
 
 const helper = '/usr/libexec/batchpkg';
+const compact=window.matchMedia?.('(max-width: 900px)')||{matches:false};
+function mobileCard(name,check,category,fields,control) {
+ const caption=E('strong',{class:'bp53-name'},[typeof name==='string'?txt(name):name]);
+ const title=check?E('label',{class:'bp53-title'},[check,caption]):E('div',{class:'bp53-title'},[caption]);
+ const header=E('div',{class:'bp53-line'},[title]);
+ const body=E('div',{class:'bp53-fields'},fields.flatMap(([label,val])=>[
+  E('span',{},[txt(label)]),E('bdi',{},[txt(val)])
+ ]));
+ const parts=[header,body];
+ if(category||control) parts.push(E('div',{class:'bp53-line bp53-foot'},[category,control].filter(Boolean)));
+ return E('div',{class:'bp53-item'},parts);
+}
+function mobileDialog(rows,checklist) {
+ return E('div',{class:'bp53-dialog'},rows.map(r=>checklist?
+  mobileCard(r[1],r[0],null,[['Версия',r[2]]]):
+  mobileCard(r[0],null,r[3],[['Было',r[1]],['Будет',r[2]]])));
+}
+const phoneStyle=`
+.bp53-item,.bp53-item * {box-sizing:border-box;min-width:0}
+.bp53-item {border:1px solid rgba(135,144,153,.34);border-radius:12px;padding:8px 13px 6px;margin:0 0 10px;background:rgba(127,136,145,.055);overflow-wrap:anywhere;line-height:1.35}
+.bp53-item:has(input:checked){border-color:currentColor;background:rgba(127,136,145,.13)}
+.bp53-line,.bp53-item .bp53-title,.bp53-root .bp53-master {display:flex!important;align-items:center;gap:10px;justify-content:space-between}
+.bp53-item .bp53-title,.bp53-root .bp53-master {margin:0!important;padding:0!important;min-height:44px;width:100%;justify-content:flex-start;white-space:normal!important;text-align:left;cursor:pointer}
+.bp53-name {font-size:15px;font-weight:650;word-break:normal;overflow-wrap:anywhere;white-space:normal}
+.bp53-item input[type=checkbox],.bp53-master input[type=checkbox]{flex:none;width:21px!important;height:21px!important;margin:0!important}
+.bp53-fields {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:5px 10px;font-size:13px;margin:2px 0 8px}
+.bp53-fields span{opacity:.78}
+.bp53-fields bdi{text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.bp53-foot {border-top:1px solid rgba(135,144,153,.23);min-height:42px;padding-top:5px;font-size:13px}
+.bp53-foot .btn{width:auto!important;min-height:40px!important;font-size:13px!important;padding:6px 12px!important;margin:0!important}
+.bp53-dialog {max-width:100%;min-width:0;max-height:42vh;overflow:auto}
+@media (max-width:900px){
+ .bp53-root{min-width:0;max-width:100%;padding-bottom:calc(90px + env(safe-area-inset-bottom,0px));overflow-wrap:anywhere}
+ .bp53-root *,.bp53-bar *{box-sizing:border-box;min-width:0}
+ .bp53-root select,.bp53-root input[type=search],.bp53-root input[type=number]{max-width:100%!important;font-size:16px!important;min-height:44px!important}
+ .bp53-bar>.btn,.bp53-controls>.btn,.bp53-pages>.btn{min-height:44px!important;height:auto!important;white-space:normal!important;line-height:1.25!important;margin:0!important;padding:7px 9px!important;max-width:100%;overflow-wrap:anywhere}
+ .bp53-bar>.btn{flex:1 1 8rem}
+ .bp53-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:7px!important}
+ .bp53-metrics>div{padding:10px!important;font-size:13px;overflow-wrap:anywhere}
+ .bp53-root .bp53-controls,.bp53-root .bp53-pages{display:grid;gap:8px;align-items:center;margin:10px 0;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bp53-controls>.btn,.bp53-controls>select,.bp53-controls>input,.bp53-wide>input[type=search],.bp53-wide>.btn,.bp53-nav>select {width:100%!important}
+ .bp53-controls .bp53-wide {grid-column:1/-1}
+ .bp53-controls.bp53-filters{grid-template-columns:minmax(0,1fr) 32px minmax(78px,27%)}
+ .bp53-controls.bp53-order {grid-template-columns:minmax(0,1fr) 48px}
+ .bp53-root .bp53-pages{grid-template-columns:44px minmax(0,1fr) 44px;text-align:center;font-size:13px;scroll-margin-top:85px}
+ .bp53-root .bp53-pages strong{line-height:1.45;overflow-wrap:anywhere}
+ .bp53-root .bp53-master{font-size:14px}
+ .bp53-root details summary{cursor:pointer;padding:9px 0}
+ .bp53-root pre,.bp53-bar{max-width:100%;overflow-wrap:anywhere}
+}
+`;
+
 function txt(s) { return document.createTextNode(String(s)); }
 function button(label, fn, primary) {
  return E('button', { type:'button', 'class':'btn cbi-button ' + (primary ? 'cbi-button-action' : 'cbi-button-neutral'), click:fn }, [txt(label)]);
 }
 function bar(...nodes) {
- return E('div',{style:'display:flex;flex-wrap:wrap;gap:.6em;align-items:center;margin:1em 0'},nodes);
+ return E('div',{class:'bp53-bar',style:'display:flex;flex-wrap:wrap;gap:.6em;align-items:center;margin:1em 0'},nodes);
 }
 async function query(key) {
  const result = await fs.exec_direct(helper,[key],'json');
@@ -22,7 +74,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.5.2';
+const VERSION='0.5.3';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -49,6 +101,7 @@ function select(items,value,change) {
  return el;
 }
 function table(headers,rows) {
+ if(compact.matches&&typeof headers[0]==='string') return mobileDialog(rows,headers[0]==='Выбор');
  const cell=(x,tag)=>E(tag,{class:tag,style:'vertical-align:middle;overflow-wrap:anywhere'},[typeof x==='string'?txt(x):x]);
  return E('div',{style:'overflow:auto;max-height:65vh'},[E('table',{class:'table'},[
   E('tr',{class:'tr'},headers.map(x=>cell(x,'th'))),
@@ -62,7 +115,7 @@ function details(label,s) {
  return E('details',{style:'margin:1em 0'},[E('summary',{style:'cursor:pointer'},[txt(label)]),block(s)]);
 }
 function cards(items) {
- return E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value])=>
+ return E('div',{class:'bp53-metrics',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value])=>
   E('div',{style:'border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px'},[
    E('div',{style:'opacity:.8'},[txt(label)]),E('strong',{style:'display:block;font-size:1.45em;margin-top:.25em'},[txt(value)])])));
 }
@@ -88,9 +141,9 @@ return view.extend({
  render:function(){
   const readonly=!L.hasViewPermission();
   const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
-  const root=E('div',{},[E('h2',{},[txt('Пакеты группой · '+VERSION)]),header,nav,notice,panel]);
+  const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt('Пакеты группой · '+VERSION)]),header,nav,notice,panel]);
   let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
-  let pageSize=50, missing=[], outdated=[], network='', last='', report='', versionInfo='';
+  let pageSize=compact.matches?25:50, missing=[], outdated=[], network='', last='', report='', versionInfo='';
   const read=k=>fs.exec_direct(helper,[k],'text');
   const action=(label,fn,primary=false,off=false)=>{
    const b=button(label,fn,primary); b.disabled=readonly||off; return b;
@@ -345,6 +398,7 @@ return view.extend({
     E('p',{},[txt('Для ручных и автоматических копий: '+locationText())]),
     E('p',{},[txt('Подключите доверенный диск с записью в /mnt или /media. Для архивов нужна закрытая папка владельца root. При отключении диска установка остановится.')]));
   }
+  let reflow=null;
   function packages(){
    const add=tab===3, list=tab===2||tab===4;
    const source=tab===1?updates:add?catalog:installed;
@@ -371,7 +425,17 @@ return view.extend({
    let page=0, category=-1,filtered=[],key=0,asc=true;
    const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],-1,v=>{category=+v;find();});
    const per=select([25,50,100,0].map(v=>[v,v||'Все строки']),pageSize,v=>{pageSize=+v;page=0;renderPage();});
-   const prev=button('←',()=>{page--;renderPage();}), next=button('→',()=>{page++;renderPage();});
+   const top=E('div',{style:'scroll-margin-top:85px'}), bottom=E('div'), filters=E('div'), actions=E('div'), sortBox=E('div');
+   function turn(delta){
+    page=Math.max(0,Math.min(pageCount()-1,page+delta));renderPage();
+    if(compact.matches) top.scrollIntoView?.({block:'start'});
+   }
+   function pager(status){
+    const prev=button('←',()=>turn(-1)), next=button('→',()=>turn(1));
+    prev.setAttribute('aria-label','Предыдущая страница');next.setAttribute('aria-label','Следующая страница');
+    prev.disabled=page===0;next.disabled=page+1>=pageCount();
+    return compact.matches?E('div',{class:'bp53-pages'},[prev,status,next]):bar(prev,status,next);
+   }
    const hiddenCount=()=>selected.size-filtered.reduce((sum,n)=>sum+Number(selected.has(n)),0);
    const review=action('Проверить выбранные',()=>preview(add,[...selected],hiddenCount()),true);
    const selectedOnly=button('Только выбранные',()=>{
@@ -418,7 +482,7 @@ return view.extend({
     if(only) find();else renderPage();
    }
    head.onchange=()=>choose(filtered,head.checked);
-   function find(){
+   function find(initial){
     const q=search.value.toLowerCase().trim();
     const phrase=q.length>1&&q.startsWith('"')&&q.endsWith('"');
     const words=phrase?[q.slice(1,-1)]:[...new Set(q.split(/[\s,;]+/).filter(Boolean))];
@@ -438,12 +502,24 @@ return view.extend({
      return parts.some(part=>haystack.includes(part));
     });
     filtered.sort((a,b)=>(asc?1:-1)*collator.compare(value(a),value(b)));
-    page=0;renderPage();
+    page=0;if(initial!==true)renderPage();
    }
    function renderPage(){
-    count();prev.disabled=page===0;next.disabled=page+1>=pageCount();
+    count();
+    top.replaceChildren(pager(info));
+    bottom.replaceChildren();
+    if(compact.matches&&pageCount()>1) bottom.append(pager(E('strong',{},[txt('Страница '+(page+1)+' из '+pageCount())])));
     const columns=add?[0,1,3,4]:[0,1,2,3,4];
     const labels=['Пакет','Категория','Установлено','Доступно',list?'На диске':'Загрузка'];
+    sortBox.replaceChildren();
+    if(compact.matches){
+     const order=select(columns.map(i=>[i,'По полю «'+labels[i]+'»']),key,v=>{key=+v;asc=true;find();});
+     order.setAttribute('aria-label','Сортировка пакетов');
+     const dir=button(asc?'↑':'↓',()=>{asc=!asc;find();});
+     dir.setAttribute('aria-label',asc?'По возрастанию. Изменить порядок':'По убыванию. Изменить порядок');
+     sortBox.append(E('div',{class:'bp53-controls bp53-order'},[order,dir]));
+     if(!list) sortBox.append(E('label',{class:'bp53-master'},[head,txt('Выбрать найденные без критических')]));
+    }
     const headers=columns.map(i=>button(labels[i]+(i===key?(asc?' ↑':' ↓'):''),()=>{
      asc=key===i?!asc:true;key=i;find();
     }));
@@ -462,23 +538,47 @@ return view.extend({
       row.unshift(cb);
      }
      row.push(action(held.has(n)?'Вернуть':'Исключить',()=>toggle(n)));
+     if(compact.matches) return mobileCard(title,list?null:row[0],cells[1],
+      columns.filter(i=>i>=2).map(i=>[labels[i],cells[i]]),row[row.length-1]);
      return row;
     });
-    grid.replaceChildren(rows.length?table(headers,rows):E('p',{},[txt('В этом списке ничего нет. Проверьте фильтр и индексы.')]));
+    grid.replaceChildren(rows.length?(compact.matches?E('div',{class:'bp53-list'},rows):table(headers,rows)):E('p',{},[txt('В этом списке ничего нет. Проверьте фильтр и индексы.')]));
    }
    search.oninput=find;
-   panel.append(bar(search,filter,categoryHint(),per));
-   panel.append(E('small',{},[txt('Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.')]));
+   filter.setAttribute('aria-label','Категория');
+   per.setAttribute('aria-label','Строк на странице');
+   const help='Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.';
+   const guidance=(add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.');
+   panel.append(filters);
    if(stale) panel.append(E('p',{},[txt('Сняты отметки для пакетов с изменившейся версией или доступностью: '+stale)]));
    if(tab===1) offer();
-   if(!list){
-    const choices=bar(
-     selectedOnly,action('Очистить выбор',()=>{selected.clear();only=false;changed();}),review);
-    if(!add) choices.append(action('Выбрать обычные',()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);}),every);
-    panel.append(choices,summary,E('p',{},[txt((add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка в заголовке действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.'))]));
-   }
-   panel.append(bar(prev,info,next),grid);
-   find();
+   panel.append(actions,summary,sortBox,top,grid,bottom);
+   reflow=()=>{
+    filters.replaceChildren();
+    actions.replaceChildren();
+    if(compact.matches){
+     filters.append(E('div',{class:'bp53-controls bp53-filters'},[
+      E('div',{class:'bp53-wide'},[search]),filter,categoryHint(),per]));
+     filters.append(E('details',{},[E('summary',{},[txt('Как искать и выбирать')]),E('p',{},[txt(help+(list?'':' '+guidance))])]));
+    }else filters.append(bar(search,filter,categoryHint(),per),E('small',{},[txt(help)]));
+    if(!list){
+     const clear=action('Очистить выбор',()=>{selected.clear();only=false;changed();});
+     const ordinary=action('Выбрать обычные',()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);});
+     if(compact.matches){
+      const controls=E('div',{class:'bp53-controls'},[selectedOnly,clear]);
+      if(!add) controls.append(ordinary,every);
+      controls.append(E('div',{class:'bp53-wide bp53-bar'},[review]));
+      actions.append(controls);
+     }else{
+      const choices=bar(selectedOnly,clear,review);
+      if(!add) choices.append(ordinary,every);
+      actions.append(choices,E('p',{},[txt(guidance)]));
+     }
+    }
+    renderPage();
+   };
+   find(true);
+   reflow();
   }
   function options(){
    storagePicker();
@@ -528,10 +628,21 @@ return view.extend({
     tab=i;notice.replaceChildren();draw();
    });
   }
+  function navigation(){
+   if(!compact.matches){nav.replaceChildren(bar(...tabs.map((label,i)=>button(label,()=>open(i),tab===i))));return;}
+   const picker=select(tabs.map((name,i)=>[i,name]),tab,value=>{picker.value=String(tab);open(+value);});
+   picker.setAttribute('aria-label','Раздел приложения');
+   nav.replaceChildren(E('div',{class:'bp53-nav'},[picker]));
+  }
+  function resize(){
+   if(root.isConnected===false){compact.removeEventListener?.('change',resize);return;}
+   navigation();if(reflow) reflow();
+  }
+  compact.addEventListener?.('change',resize);
   function draw(){
    header.replaceChildren(cards([['Обновления',updates.size],['Установлено',installed.size],['Исключения',held.size],['Свободно на /',size(stats[0]*1024)]]),
     bar(action('Обновить списки',()=>refresh(true),true),button('Перечитать',()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
-   nav.replaceChildren(bar(...tabs.map((label,i)=>button(label,()=>open(i),tab===i))));
+   navigation();reflow=null;
    panel.replaceChildren();
    if(tab===0){
     panel.append(cards(groups.map((g,i)=>[g,[...updates.keys()].filter(n=>group(n)===i).length])),
