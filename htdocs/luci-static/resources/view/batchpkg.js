@@ -1,0 +1,137 @@
+'use strict';
+'require view';
+'require fs';
+'require ui';
+
+const helper = '/usr/libexec/batchpkg';
+const sensitive = /^(kernel$|kmod-|.*firmware|base-files|libc$|libgcc|busybox|procd|ubus|ubox|rpcd|apk|netifd|wpad|hostapd|wifi-|wireless-|firewall|nftables|dnsmasq|odhcp|dropbear|uhttpd|luci-base|ppp|ucode|.*mt76|.*mt79|.*rtw88)/;
+function txt(s) { return document.createTextNode(String(s)); }
+function button(label, fn, primary) {
+ return E('button', { type:'button', 'class':'btn cbi-button ' + (primary ? 'cbi-button-action' : 'cbi-button-neutral'), click:fn }, [txt(label)]);
+}
+function bar(...nodes) {
+ return E('div',{style:'display:flex;flex-wrap:wrap;gap:.6em;align-items:center;margin:1em 0'},nodes);
+}
+async function query(key) {
+ const result = await fs.exec_direct(helper,[key],'json');
+ if (!Array.isArray(result)) throw Error('Нет данных от apk (' + key + ')');
+ return result;
+}
+async function execute(args) {
+ const data = await fs.exec_direct(helper,args,'text',false,true);
+ const status = /\nBATCHPKG_STATUS=(\d+)\s*$/.exec(data);
+ if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
+ return data.slice(0,status.index);
+}
+return view.extend({
+ handleSave:null, handleSaveApply:null, handleReset:null,
+ render:function() {
+  const panel = E('div'), log = E('pre',{style:'white-space:pre-wrap;max-height:22em;overflow:auto'});
+  const root = E('div',{},[E('h2',{},'Пакеты группой'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. Метка ⚠ указывает на возможное влияние на систему или сеть.'),panel,log]);
+  const readonly = !L.hasViewPermission();
+  let current, updates, catalog, busy=false;
+  async function reload() {
+   const installed = await query('installed');
+   const newer = await query('updates');
+   current = new Map(installed.map(p=>[p.name,p.version]));
+   updates = newer;
+   catalog = null;
+  }
+  async function task(message, fn) {
+   if (busy) return;
+   busy=true;
+   ui.showModal(message,[E('p',{'class':'spinning'},'Дождитесь завершения операции…')]);
+   let next;
+   try { next=await fn(); }
+   catch(err) { log.textContent = message + ' — ' + err.message + '\n' + log.textContent; }
+   finally { busy=false; ui.hideModal(); }
+   if (typeof next === 'function') next();
+  }
+  function refresh(sync) {
+   task('Загрузка пакетов',async()=>{
+    if (sync) log.textContent = await execute(['refresh']);
+    await reload();
+    draw(false);
+   });
+  }
+  function preview(add,names) {
+   if (!names.length || readonly) return;
+   const args=[add?'add':'upgrade',...names];
+   task('Проверка зависимостей',async()=>{
+    const plan=await execute(['preview',...args]);
+    const special=names.filter(n=>sensitive.test(n));
+    return ()=>ui.showModal('План изменений · ' + names.length,[
+     E('p',{},[txt('Выбраны ' + names.join(', '))]),
+     E('p',{},[txt('APK может изменить зависимости. Сохраните резервную копию. Возможна потеря доступа к роутеру. Автоотката нет.')]),
+     E('strong',{},[txt(special.length?'⚠ Проверьте отдельно ' + special.join(', '):'')]),
+     E('pre',{style:'white-space:pre-wrap;max-height:40vh;overflow:auto'},[txt(plan || 'APK не сообщил об изменениях')]),
+     bar(button('Отмена',()=>ui.hideModal()),button(add?'Установить':'Обновить',()=>{
+      ui.hideModal();
+      task('Применение пакетов',async()=>{
+       log.textContent='При разрыве связи проверьте состояние пакетов перед повтором.';
+       try { log.textContent=await execute(['apply',...args]); }
+       finally { await reload(); draw(false); }
+      });
+     },true))
+    ]);
+   });
+  }
+  function draw(add) {
+   panel.replaceChildren();
+   const sync=button('Обновить списки',()=>refresh(true));
+   sync.disabled=readonly;
+   panel.append(bar(sync,button('Перечитать',()=>refresh(false)),
+    button('Обновления',()=>draw(false),!add),
+    button('Доступны к установке',()=>task('Загрузка каталога',async()=>{
+     if (!catalog) catalog=await query('catalog');
+     draw(true);
+    }),add)));
+   if (!current) return;
+   const rows=new Map();
+   for (const p of (add?catalog:updates)) {
+    if (current.has(p.name)===add) continue;
+    if (!rows.has(p.name)) rows.set(p.name,{versions:new Set(),description:p.description||''});
+    rows.get(p.name).versions.add(p.version);
+   }
+   const all=Array.from(rows.keys()).sort(), selected=new Set();
+   const search=E('input',{type:'search',placeholder:'Название или описание'});
+   const info=E('strong'), grid=E('div',{style:'overflow:auto'});
+   const review=button('Проверить выбранные',()=>preview(add,[...selected]),true);
+   const every=button('Обновить все ('+all.length+')',()=>preview(false,all));
+   every.disabled=readonly||!all.length;
+   let page=0, filtered=all;
+   const prev=button('←',()=>{page--; renderPage();});
+   const next=button('→',()=>{page++; renderPage();});
+   function count() {
+    info.textContent='Найдено '+filtered.length+' из '+all.length+' · Выбрано '+selected.size+' · Стр. '+(page+1)+'/'+Math.max(1,Math.ceil(filtered.length/50));
+    review.disabled=readonly||!selected.size;
+   }
+   function renderPage() {
+    count();
+    prev.disabled=!page;
+    next.disabled=(page+1)*50>=filtered.length;
+    const table=E('table',{'class':'table'},[E('tr',{'class':'tr'},['Выбор','Пакет',add?'Описание':'Установлено','Доступно'].map(v=>E('th',{'class':'th'},[txt(v)])))]);
+    for (const name of filtered.slice(page*50,page*50+50)) {
+     const item=rows.get(name);
+     const cb=E('input',{type:'checkbox','aria-label':name});
+     cb.checked=selected.has(name);
+     cb.onchange=()=>{if(cb.checked) selected.add(name); else selected.delete(name); count();};
+     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', '))].map(v=>E('td',{'class':'td'},[v]))));
+    }
+    grid.replaceChildren(filtered.length?table:E('p',{},'Список пуст. Проверьте фильтр и обновите списки репозиториев.'));
+   }
+   search.oninput=()=>{
+    const q=search.value.toLowerCase().trim();
+    filtered=all.filter(n=>(n+' '+rows.get(n).description).toLowerCase().includes(q));
+    page=0; every.disabled=readonly||!!q||!all.length; renderPage();
+   };
+   const actions=bar(search,button('Очистить выбор',()=>{selected.clear();renderPage();}),review);
+   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!sensitive.test(n)) selected.add(n);});renderPage();}),every);
+   panel.append(actions,bar(prev,info,next),grid);
+   renderPage();
+  }
+  draw(false);
+  refresh(false);
+  return root;
+ }
+});

@@ -1,0 +1,20 @@
+{
+ "luci-app-batchpkg": {
+  "description": "View and manage APK packages in batches",
+  "read": {
+   "cgi-io":["exec"],
+   "file":{
+    "/usr/libexec/batchpkg installed":["exec"],
+    "/usr/libexec/batchpkg updates":["exec"],
+    "/usr/libexec/batchpkg catalog":["exec"]
+   }
+  },
+  "write": {
+   "file":{
+    "/usr/libexec/batchpkg refresh":["exec"],
+    "/usr/libexec/batchpkg preview *":["exec"],
+    "/usr/libexec/batchpkg apply *":["exec"]
+   }
+  }
+ }
+}

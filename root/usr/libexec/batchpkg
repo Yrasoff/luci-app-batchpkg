@@ -1,0 +1,32 @@
+#!/bin/sh
+export LC_ALL=C
+umask 077
+fail() { echo "$1"; exit 1; }
+case "$1" in
+ installed) exec apk query --fields name,version --format json --installed --from system '*' ;;
+ updates) exec apk query --fields name,version --format json --upgradable --available '*' ;;
+ catalog) exec apk query --fields name,version,description --format json --available '*' ;;
+ refresh|preview|apply) action=$1; shift ;;
+ *) fail 'Неизвестная операция' ;;
+esac
+exec 9>/tmp/luci-batchpkg.lock
+flock -n 9 || fail 'Менеджер занят'
+run() {
+ if [ "$action" = refresh ]; then
+   [ "$#" -eq 0 ] || return 2
+   apk update
+   return $?
+ fi
+ case "$1" in add|upgrade) op=$1; shift ;; *) return 2 ;; esac
+ [ "$#" -gt 0 ] || return 2
+ for name do
+   case "$name" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9+._-]*) return 2 ;; esac
+ done
+ apk --simulate "$op" "$@" || return $?
+ if [ "$action" = apply ]; then
+   echo '--- Применение ---'
+   apk "$op" "$@"
+ fi
+}
+run "$@" </dev/null 2>&1
+printf '\nBATCHPKG_STATUS=%s\n' "$?"
