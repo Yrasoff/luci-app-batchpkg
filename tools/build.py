@@ -28,4 +28,4 @@ rm -f /tmp/luci-indexcache*
 /etc/init.d/rpcd restart
 echo 'Готово. Войдите в LuCI заново и обновите страницу.'
 """
-(base/'batchpkg-0.3.0.sh').write_text(script, encoding='utf-8')
+(base/'batchpkg-0.3.1.sh').write_text(script, encoding='utf-8')

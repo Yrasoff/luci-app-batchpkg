@@ -4,7 +4,7 @@
 'require ui';
 
 const helper = '/usr/libexec/batchpkg';
-const sensitive = /^(kernel$|kmod-|.*firmware|base-files|libc$|libgcc|busybox|procd|ubus|ubox|rpcd|apk|netifd|wpad|hostapd|wifi-|wireless-|firewall|nftables|dnsmasq|odhcp|dropbear|uhttpd|luci-base|ppp|ucode|.*mt76|.*mt79|.*rtw88)/;
+const sensitive = /^(kernel$|kmod-|.*firmware|base-files|libc$|libgcc|busybox|procd|ubus|ubox|rpcd|apk|netifd|wpad|hostapd|wifi-|wireless-|firewall|nftables|dnsmasq|odhcp|dropbear|uhttpd|luci$|luci-base|luci-mod-|libiwinfo|libubus|libubox|libuci|libustream|ppp|ucode|.*mt76|.*mt79|.*rtw88)/;
 function txt(s) { return document.createTextNode(String(s)); }
 function button(label, fn, primary) {
  return E('button', { type:'button', 'class':'btn cbi-button ' + (primary ? 'cbi-button-action' : 'cbi-button-neutral'), click:fn }, [txt(label)]);
@@ -27,10 +27,10 @@ return view.extend({
  handleSave:null, handleSaveApply:null, handleReset:null,
  render:function() {
   const panel = E('div'), log = E('pre',{style:'white-space:pre-wrap;max-height:22em;overflow:auto'});
-  const root = E('div',{},[E('h2',{},'Пакеты группой · 0.3.0'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. ⚠ отмечает системные пакеты и версии, которых нет в текущих индексах.'),log,panel]);
+  const root = E('div',{},[E('h2',{},'Пакеты группой · 0.3.1'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. ⚠ отмечает системные и сетевые пакеты. Проверяйте зависимости в плане APK.'),log,panel]);
   const readonly = !L.hasViewPermission();
   const read=key=>fs.exec_direct(helper,[key],'text');
-  let local=new Set(), held=new Set(), storage='';
+  let missing=[], outdated=[], held=new Set(), storage='';
   async function settings() {
    const lines=(await read('info')).trim().split('\n');
    storage=lines.shift();
@@ -47,12 +47,17 @@ return view.extend({
    await settings();
    const installed = await query('installed');
    const newer = await query('updates');
+   const versions=await query('versions');
+   if (!versions.length && installed.length) throw Error('Нет версий в индексах. Нажмите «Обновить списки».');
+   const known=new Set(versions.map(p=>p.name+'='+p.version));
    current = new Map(installed.map(p=>[p.name,p.version]));
    updates = newer;
-   const versions=await query('versions');
-   if (!versions.length && current.size) throw Error('Нет версий в индексах. Нажмите «Обновить списки».');
-   const known=new Set(versions.map(p=>p.name+'='+p.version));
-   local=new Set([...current].filter(([n,v])=>!known.has(n+'='+v)).map(([n])=>n));
+   const candidates=new Set(newer.map(p=>p.name));
+   missing=[]; outdated=[];
+   for (const [name,version] of current) {
+    if (known.has(name+'='+version)) continue;
+    (candidates.has(name)?outdated:missing).push(name);
+   }
    catalog = null;
   }
   async function task(message, fn) {
@@ -79,7 +84,8 @@ return view.extend({
    const args=[add?'add':'upgrade',...names];
    task('Проверка зависимостей',async()=>{
     const plan=await execute(['preview',...args]);
-    const special=names.filter(n=>sensitive.test(n)||local.has(n));
+    const planned=plan.split('\n').map(line=>/^\( *\d+\/\d+\) \S+ ([^\s@]+)/.exec(line)).filter(Boolean).map(m=>m[1]);
+    const special=[...new Set([...names,...planned])].filter(n=>sensitive.test(n));
     return ()=>ui.showModal('План изменений · ' + names.length,[
      E('p',{},[txt('Выбраны ' + names.join(', '))]),
      E('p',{},[txt('APK может изменить зависимости. Перед установкой будет создана копия настроек в /tmp/luci-batchpkg/config.tar.gz до перезагрузки. Скачайте важные настройки заранее. Возможна потеря доступа к роутеру. Автоотката нет.')]),
@@ -116,8 +122,11 @@ return view.extend({
    }
    if (!current) return;
    panel.append(bar(button('Проверить сеть',()=>task('Диагностика',async()=>{log.textContent=await read('health');})),
-    button('Нет точной версии в репозиториях ('+local.size+')',()=>{
-     log.textContent='Возможны локальные сборки, старые версии или неполные индексы.\n'+[...local].sort().map(n=>n+' '+current.get(n)).join('\n');
+    button('Старая версия вне индекса ('+outdated.length+')',()=>{
+     log.textContent='APK предлагает обновление. Установленной версии уже нет в индексе.\n'+outdated.sort().map(n=>n+' '+current.get(n)).join('\n');
+    }),
+    button('Без совпадения и обновлений ('+missing.length+')',()=>{
+     log.textContent='Проверьте источники. Возможны локальные сборки, неполные индексы или более новые установленные версии.\n'+missing.sort().map(n=>n+' '+current.get(n)).join('\n');
     })));
    const rows=new Map();
    for (const p of (add?catalog:updates)) {
@@ -150,7 +159,7 @@ return view.extend({
      cb.disabled=held.has(name)||readonly;
      cb.checked=selected.has(name);
      cb.onchange=()=>{if(cb.checked) selected.add(name); else selected.delete(name); count();};
-     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)||local.has(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', ')),readonly?txt(''):button(held.has(name)?'Вернуть':'Исключить',()=>toggle(name,add))].map(v=>E('td',{'class':'td'},[v]))));
+     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', ')),readonly?txt(''):button(held.has(name)?'Вернуть':'Исключить',()=>toggle(name,add))].map(v=>E('td',{'class':'td'},[v]))));
     }
     grid.replaceChildren(filtered.length?table:E('p',{},'Список пуст. Проверьте фильтр и обновите списки репозиториев.'));
    }
@@ -160,7 +169,7 @@ return view.extend({
     page=0; every.disabled=readonly||!!q||!allowed.length; renderPage();
    };
    const actions=bar(search,button('Очистить выбор',()=>{selected.clear();renderPage();}),review);
-   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!held.has(n)&&!sensitive.test(n)&&!local.has(n)) selected.add(n);});renderPage();}),every);
+   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!held.has(n)&&!sensitive.test(n)) selected.add(n);});renderPage();}),every);
    panel.append(actions,bar(prev,info,next),grid);
    renderPage();
   }
