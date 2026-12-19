@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=0.8.0
+version=0.9.0
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -469,7 +469,135 @@ health() {
  elif command -v timeout >/dev/null; then
   if timeout 5 nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
  elif nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
- echo "LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh · ответ шлюза: $gw · DNS openwrt.org: $dns"
+ wan=нет; web=нет
+ if ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then wan=да; fi
+ if pidof uhttpd >/dev/null || pidof nginx >/dev/null; then web=да; fi
+ echo "WAN активна: $wan · веб-сервер: $web · LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh · ответ шлюза: $gw · DNS openwrt.org: $dns"
+}
+# The procd worker lives outside the HTTP request. All decisions share the APK lock.
+config_dir=/etc/config
+init_dir=/etc/init.d
+guard_files='network wireless firewall dhcp dropbear uhttpd rpcd'
+uptime_s() { awk '{print int($1)}' /proc/uptime; }
+active_guard() {
+ [ -s "$state/pending" ] && read -r gid < "$state/pending" || return 1
+ echo "$gid" | grep -Eq '^guard[.][a-zA-Z0-9]{6}$' || return 1
+ gd="$state/$gid"
+}
+guard_alive() {
+ [ -s "$gd/pid" ] && read -r watchpid < "$gd/pid" && kill -0 "$watchpid" 2>/dev/null
+}
+guard_info() {
+ if active_guard; then
+   if ! guard_alive; then echo "stopped $gid 0"
+   elif [ -f "$gd/restoring" ]; then echo "restoring $gid 0"
+   elif [ -s "$gd/deadline" ]; then
+     read -r expires < "$gd/deadline" || return 1
+     left=$((expires-$(uptime_s)))
+     [ "$left" -ge 0 ] || left=0
+     echo "pending $gid $left"
+   else echo "applying $gid 0"; fi
+ else echo 'idle - 0'; fi
+ [ ! -f "$state/connection" ] || cat "$state/connection"
+ [ ! -f "$state/decision" ] || cat "$state/decision"
+}
+guard_end() {
+ echo "$*" > "$state/decision"
+ history "$*"
+ rm -f "$state/pending" || return 1
+ # Remove only our own named snapshot files.
+ for name in $guard_files; do rm -f "$gd/$name"; done
+ rm -f "$gd/worker" "$gd/pid" "$gd/deadline" "$gd/seconds" "$gd/restoring" "$gd/started"
+ rmdir "$gd" 2>/dev/null || :
+}
+arm_guard() (
+ changes=$(uci changes) || return 1
+ if [ -n "$changes" ]; then echo 'Сначала примените или отмените несохранённые изменения UCI.'; return 1; fi
+ gd=$(mktemp -d "$state/guard.XXXXXX") || return 1
+ gid=${gd##*/}
+ trap 'guard_end "Защита не запущена. Изменения APK отменены."' EXIT
+ for name in $guard_files; do
+   f="$config_dir/$name"
+   [ ! -L "$f" ] || { echo "Символическая ссылка в настройках $name"; return 1; }
+   [ -e "$f" ] || continue
+   [ -f "$f" ] && cp -p "$f" "$gd/$name" || return 1
+   a=$(sha256sum "$f") && b=$(sha256sum "$gd/$name") && [ "${a%% *}" = "${b%% *}" ] || return 1
+ done
+ [ -s "$gd/network" ] || { echo 'Нет копии настроек сети'; return 1; }
+ for service in dropbear uhttpd rpcd; do
+   if pidof "$service" >/dev/null; then echo "$service" >> "$gd/started"; fi
+ done
+ cp "$0" "$gd/worker" && echo "$1" > "$gd/seconds" && echo "$gid" > "$state/pending" || return 1
+ payload=$(printf '{"name":"batchpkg-watch","instances":{"%s":{"command":["/bin/sh","%s/worker","watch","%s"]}}}' "$gid" "$gd" "$gid")
+ ubus call service set "$payload" >/dev/null || return 1
+ tries=0
+ until guard_alive; do
+   [ "$tries" -lt 5 ] || return 1
+   tries=$((tries+1))
+   sleep 1
+ done
+ trap - EXIT
+ history "Защита включена · $1 с"
+)
+guard_confirm() {
+ [ "$#" = 1 ] && active_guard && [ "$gid" = "$1" ] || { echo 'Проверка уже завершена или изменена.'; return 1; }
+ if guard_alive; then
+   [ -s "$gd/deadline" ] && read -r expires < "$gd/deadline" && [ "$(uptime_s)" -lt "$expires" ] || { echo 'Подтверждение уже недоступно.'; return 1; }
+ fi
+ guard_end 'Доступ подтверждён. Настройки сохранены.'
+}
+restore_guard() {
+ touch "$gd/restoring"
+ history 'Подтверждение не получено. Восстановление настроек доступа.'
+ changed=''; errors=''
+ for name in $guard_files; do
+   src="$gd/$name"; dst="$config_dir/$name"
+   [ -f "$src" ] || continue
+   if [ -L "$dst" ] || [ -d "$dst" ]; then errors="$errors $name"; continue; fi
+   if [ -f "$dst" ]; then
+     a=$(sha256sum "$src") && b=$(sha256sum "$dst") && [ "${a%% *}" = "${b%% *}" ] && continue
+   fi
+   tmp=$(mktemp "$config_dir/.batchpkg-XXXXXX") || { errors="$errors $name"; continue; }
+   if cp -p "$src" "$tmp" && mv -f "$tmp" "$dst"; then changed="$changed $name"
+   else rm -f "$tmp"; errors="$errors $name"; fi
+ done
+ for service in network firewall dnsmasq odhcpd dropbear uhttpd rpcd; do
+   [ -x "$init_dir/$service" ] || continue
+   mode=''
+   case "$service:$changed " in
+    network:*" network "*|network:*" wireless "*|firewall:*" firewall "*|dnsmasq:*" dhcp "*|odhcpd:*" dhcp "*) mode=reload ;;
+    dropbear:*" dropbear "*|uhttpd:*" uhttpd "*|rpcd:*" rpcd "*) mode=restart ;;
+   esac
+   case "$service" in
+    dropbear|uhttpd|rpcd)
+     grep -Fxq "$service" "$gd/started" 2>/dev/null || continue
+     pidof "$service" >/dev/null || mode=restart ;;
+   esac
+   [ -n "$mode" ] || continue
+   timeout 20 "$init_dir/$service" "$mode" 9>&- >/dev/null 2>&1 || errors="$errors $service"
+ done
+ if [ -n "$errors" ]; then guard_end "Восстановление неполное. Проверьте:$errors. Используйте архив настроек."
+ elif [ -n "$changed" ]; then guard_end "По таймеру восстановлены настройки:$changed. Проверьте связь."
+ else guard_end 'Таймер истёк. Файлы настроек не изменились. Проверьте связь.'; fi
+}
+watch_guard() {
+ active_guard && [ "$gid" = "$1" ] && [ "$0" = "$gd/worker" ] || return 1
+ read -r seconds < "$gd/seconds" || return 1
+ exec 9>"$state/lock"
+ echo "$$" > "$gd/pid" || return 1
+ # Start the deadline only when the transaction has released its lock.
+ flock 9 || return 1
+ active_guard && [ "$gid" = "$1" ] || return 0
+ deadline=$(($(uptime_s)+seconds))
+ echo "$deadline" > "$gd/deadline" || return 1
+ flock -u 9 || return 1
+ while active_guard && [ "$gid" = "$1" ]; do
+   [ "$(uptime_s)" -lt "$deadline" ] || break
+   sleep 1
+ done
+ flock 9 || return 1
+ active_guard && [ "$gid" = "$1" ] || return 0
+ restore_guard
 }
 protected() {
  case "$1" in
@@ -485,6 +613,10 @@ invoke_apk() {
  fi
 }
 transaction() {
+ seconds=0
+ if [ "$action" = apply ] && [ "$1" = guarded ]; then
+   case "$2" in 120|180|300|600) seconds=$2; shift 2 ;; *) return 2;; esac
+ fi
  case "$1" in add|upgrade|del|fix) op=$1; shift ;; *) return 2;; esac
  [ "$#" -gt 0 ] || return 2
  for name do
@@ -515,6 +647,11 @@ transaction() {
  history "Начало $op ($#)"
  backup || return 1
  before=$(health)
+ rm -f "$state/decision"
+ if [ "$seconds" != 0 ]; then
+   command -v timeout >/dev/null && arm_guard "$seconds" || { echo 'Не удалось запустить защиту. APK не запущен.'; return 1; }
+ fi
+ printf 'До: %s\n' "$before" > "$state/connection"
  stage 'Применение изменений APK'
  invoke_apk commit "$@"
  result=$?
@@ -523,6 +660,7 @@ transaction() {
  after=$(health)
  echo "До: $before"
  echo "После: $after"
+ echo "После: $after" >> "$state/connection"
  history "До: $before"
  history "После: $after"
  if [ "$before" != "$after" ]; then echo '⚠ Состояние изменилось. Проверьте соединение.'; fi
@@ -530,6 +668,7 @@ transaction() {
 }
 run() {
  case "$action" in
+  confirm) guard_confirm "$@" ;;
   destination) choose_store "$@" ;;
   suggest) hold_many "$@" ;;
   settings) preferences "$@" ;;
@@ -557,6 +696,8 @@ case "$1" in
      echo '}'; exit 0
    fi
    exec apk query --fields name,version,description,file-size,installed-size,depends,repositories --format json --from repositories --available "$2" ;;
+ protection) guard_info; exit $? ;;
+ watch) watch_guard "$2"; exit $? ;;
  monitoring) monitor_info; exit $? ;;
  policy) policy; exit $? ;;
  archive) [ "$#" = 2 ] && enter_store && valid_archive "$2" || exit 1; exec cat "$2" ;;
@@ -576,11 +717,16 @@ case "$1" in
  info) echo "batchpkg=$version · Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
        [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
- monitor|autoscan|botstore|botclear|bottest|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
+ confirm|monitor|autoscan|botstore|botclear|bottest|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
  *) exit 2 ;;
 esac
 exec 9>"$state/lock"
 flock -n 9 || { echo 'Менеджер занят'; exit 1; }
+if active_guard && [ "$action" != confirm ]; then
+ echo 'Сначала подтвердите доступ или дождитесь восстановления.'
+ printf '\nBATCHPKG_STATUS=1\n'
+ exit 0
+fi
 run "$@" </dev/null 2>&1
 rc=$?
 stage 'Завершено'

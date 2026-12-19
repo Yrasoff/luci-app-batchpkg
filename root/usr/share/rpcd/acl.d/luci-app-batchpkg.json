@@ -47,6 +47,9 @@
         ],
         "/usr/libexec/batchpkg monitoring": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg protection": [
+          "exec"
         ]
       }
     },
@@ -120,6 +123,9 @@
         ],
         "/tmp/luci-batchpkg/telegram.input": [
           "write"
+        ],
+        "/usr/libexec/batchpkg confirm *": [
+          "exec"
         ]
       },
       "ubus": {

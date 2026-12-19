@@ -74,7 +74,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.8.0';
+const VERSION='0.9.0';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -151,7 +151,8 @@ return view.extend({
  render:function(){
   const readonly=!L.hasViewPermission();
   const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
-  const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt('Пакеты группой · '+VERSION)]),header,nav,notice,panel]);
+  const guardBar=E('div',{style:'scroll-margin-top:85px'});
+  const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt('Пакеты группой · '+VERSION)]),guardBar,header,nav,notice,panel]);
   let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
   let pageSize=compact.matches?25:50, missing=[], outdated=[], network='', networkAt='', last='', report='', versionInfo='';
   const read=k=>fs.exec_direct(helper,[k],'text');
@@ -361,6 +362,64 @@ return view.extend({
     show(saved.trim()+' · '+size(stats[5]));if(tab===5) draw();
    },true);
   }
+  let pollGuard, guardGeneration=0, guardPhase='', guardId='', guardLabel, connectionReport=[];
+  function connectionSummary(){
+   if(!connectionReport.length) return E('div');
+   const [before,after,decision]=connectionReport;
+   const values=line=>new Map((line||'').replace(/^(До|После): /,'').split(' · ').filter(Boolean).map(pair=>pair.split(': ')));
+   const old=values(before), current=values(after);
+   const rows=[];
+   for(const [key,value] of old){
+    const next=current.get(key)||'—';
+    const changed=next!==value;
+    rows.push(E('div',{style:'display:grid;grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr));gap:.5em;overflow-wrap:anywhere;padding:.45em 0;border-bottom:1px solid #8884'},[
+     E('span',{},[txt((changed?'⚠ ':'')+key)]),E('span',{},[txt(value)]),E(changed?'strong':'span',{},[txt(next)])]));
+   }
+   return E('details',{open:true},[E('summary',{},[txt('Связь до и после последней операции')]),
+    E('div',{style:'display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:.5em'},['Проверка','До','После'].map(t=>E('strong',{},[txt(t)]))),
+    ...rows,E('p',{},[txt(decision||'')])]);
+  }
+  async function checkGuard(retry=false){
+   clearTimeout(pollGuard);
+   const generation=++guardGeneration;
+   try {
+    const data=(await read('protection')).trim().split('\n');
+    if(generation!==guardGeneration)return;
+    const [phase,id,left]=data.shift().split(' ');
+    const previous=guardPhase;
+    guardPhase=phase;
+    connectionReport=data;
+    if(phase==='idle'){
+     guardLabel=null;guardBar.replaceChildren();
+     if(previous&&previous!=='idle'&&data.length) guardBar.append(E('strong',{},[txt(data.at(-1))]));
+     if(tab===0&&!busy&&previous!==phase) draw();
+     return;
+    }
+    const label=phase==='pending'?'Подтвердите доступ за '+left+' с. Без подтверждения роутер попробует восстановить настройки связи.':
+     phase==='applying'?'Защита включена. Ожидание завершения операции APK.':
+     phase==='restoring'?'Идёт восстановление настроек связи.':
+     'Таймер не работает. Проверьте доступ и сохранённую копию вручную.';
+    if(guardLabel&&previous===phase&&guardId===id&&+left>0){
+     guardLabel.textContent=label;
+    }else{
+     guardBar.replaceChildren();
+     guardLabel=E('strong',{},[txt(label)]);
+     guardId=id;
+     const confirm=action('Доступ подтверждаю',()=>task('Подтверждение доступа',async()=>{
+      try {await execute(['confirm',id]);} finally {await checkGuard(true);if(tab===0)draw();}
+     }),true,(phase!=='stopped'&&(phase!=='pending'||+left<=0)));
+     guardBar.append(E('div',{style:'padding:1em;border:2px solid #de792e;border-radius:10px;overflow-wrap:anywhere'},[
+      guardLabel,E('p',{},[txt('Проверьте LuCI, SSH и подключение клиентов. Версии пакетов не откатываются.')]),confirm]));
+     if(previous!==phase) guardBar.scrollIntoView?.({block:'start'});
+    }
+   } catch(e){
+    if(generation!==guardGeneration)return;
+    guardLabel=null;
+    guardBar.replaceChildren(E('p',{},[txt('Не удалось проверить таймер. Переподключитесь к LuCI. '+e.message)]));
+    if(!retry)return;
+   }
+   if(root.isConnected!==false&&generation===guardGeneration)pollGuard=setTimeout(()=>checkGuard(true),1500);
+  }
   function preview(add,names,hidden=0,op=add?'add':'upgrade'){
    if(!names.length||readonly) return;
    const args=[op,...names];
@@ -373,12 +432,17 @@ return view.extend({
     const count=/^\( *\d+\/(\d+)\)/m.exec(raw);
     if(!count||plan.rows.length!==Number(count[1])) throw Error('План разобран не полностью. Установка остановлена.\n'+raw);
     const skipped=names.filter(n=>!plan.rows.some(r=>r[0]===n));
+    let timeout=0;
     function confirm(){
+     const guardChoice=select([[0,'Без таймера'],[120,'2 минуты'],[180,'3 минуты'],[300,'5 минут'],[600,'10 минут']],timeout,v=>{timeout=+v;});
+     guardChoice.setAttribute('aria-label','Таймер восстановления');
      ui.showModal((op==='del'||op==='fix')?verb+' · '+names[0]:'План изменений · '+plan.rows.length,[
       cards([['Выбрано',names.length],['Зависимости',extra.length],['Загрузка',plan.download],['Изменение места',plan.space],['Свободно',size(stats[0]*1024)]]),
       E('p',{},[txt('По плану с зависимостями · '+breakdown(plan.rows.map(r=>r[0])))]),
       E('strong',{},[txt(hidden?'Включены скрытые фильтром пакеты: '+hidden+'.':'')]),
-      E('p',{},[txt('APK проверил зависимости. Копия настроек перед изменением: '+locationText()+'. Копия не содержит файлы пакетов. Автоотката нет.')]),
+      E('p',{},[txt('APK проверил зависимости. Копия настроек перед изменением: '+locationText()+'. Копия не содержит файлы пакетов.')]),
+      bar(txt('Таймер подтверждения доступа'),guardChoice),
+      E('small',{},[txt('При включённом таймере подтвердите доступ после операции, даже если APK вернул ошибку. Иначе роутер попробует восстановить прежние настройки сети, Wi-Fi, DHCP, firewall, SSH и LuCI. Пакеты останутся изменёнными. Не перезагружайте роутер и не меняйте настройки до подтверждения.')]),
       E('strong',{},[txt(risk.length?'⚠ Возможна потеря доступа. Проверьте '+risk.join(', '):'')]),
       E('p',{},[txt(skipped.length?'Без изменений по плану: '+skipped.join(', '):'')]),
       table(['Пакет','Было','Будет','Категория'],plan.rows.map(([n,a,b])=>[n+(chosen.has(n)?'':' · зависимость'),a,b,badge(n)])),
@@ -390,12 +454,16 @@ return view.extend({
        task('Применение пакетов',async()=>{
         show('Если связь прервётся, проверьте историю перед повтором.');
         try {
-         last=await execute(['apply',...args]);
+         last=await execute(timeout?['apply','guarded',String(timeout),...args]:['apply',...args]);
          removeSelection(add,names);
          const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
          network=checks.find(l=>l.startsWith('После:'))||'';networkAt=network?new Date().toLocaleTimeString('ru-RU'):'';
          show(['APK завершил операцию. Изменений по плану: '+plan.rows.length,...checks].join('\n'),last);
-        } finally {tab=op==='del'||op==='fix'?2:1;await reload();draw();}
+        } finally {
+         tab=op==='del'||op==='fix'?2:1;
+         await checkGuard(!!timeout);
+         await reload();draw();
+        }
        },true);
       },true))
      ]);
@@ -856,7 +924,7 @@ return view.extend({
    navigation();reflow=null;
    panel.replaceChildren();
    if(tab===0){
-    panel.append(overview(),
+    panel.append(overview(),connectionSummary(),
      bar(button('Настроить проверку APK',()=>open(7)),txt(monitoring.lastScan||'Нет результатов автоматической проверки')),
      bar(button('Проверить сеть',diagnose)),block(network||'Проверка сети ещё не выполнялась.'),
      details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
@@ -876,6 +944,7 @@ return view.extend({
   }
   panel.append(action('Обновить списки',()=>refresh(true)),button('Перечитать',()=>refresh(false)));
   refresh(false);
+  checkGuard(true);
   return root;
  }
 });

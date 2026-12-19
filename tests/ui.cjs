@@ -28,16 +28,18 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
  const arr=names.map(name=>({name,version:'2','file-size':1024}));
- const data={monitoring:'off 8 no yes',policy:'off 3 0 65536\nconfig-20261220-050000-abc123.tar.gz managed\nconfig-20261219-050000-abc123.tar.gz managed\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
+ const data={protection:'idle - 0',monitoring:'off 8 no yes',policy:'off 3 0 65536\nconfig-20261220-050000-abc123.tar.gz managed\nconfig-20261219-050000-abc123.tar.gz managed\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.8.0 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.9.0 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const writes=[];
  const fs={write:async(...a)=>writes.push(a),exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'0.8.0')+' '+data.info;
+  if(cmd==='info') return 'batchpkg='+(data.live||'0.9.0')+' '+data.info;
   calls.push(args);
+  if(cmd==='apply'&&op==='guarded')data.protection='pending guard.123abc '+pack[0]+'\nДо: WAN активна: да · LAN активна: да\nПосле: WAN активна: нет · LAN активна: да';
+  if(cmd==='confirm'){data.protection=data.protection.replace('pending guard.123abc 180','idle - 0')+'\nДоступ подтверждён.';return 'OK\nBATCHPKG_STATUS=0\n';}
   if(cmd==='botstore') data.monitoring='daily 8 yes yes';
   if(cmd==='botclear') data.monitoring='daily 8 no yes';
   if(['autoscan','monitor','botstore','bottest','botclear'].includes(cmd))return 'OK\nBATCHPKG_STATUS=0\n';
@@ -118,22 +120,22 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  global.setTimeout=original;
  await click('История');await click('Настройки');await click('Проверить обновления');
  assert(contains('Новых версий нет.'));
- data.check='0.8.1 '+'b'.repeat(64)+' stable https';
+ data.check='0.9.1 '+'b'.repeat(64)+' stable https';
  await click('Проверить обновления');
  assert(!elements().some(n=>n.tag==='input'&&n.type==='text'&&n['aria-label']!=='ID чата'));
  assert(contains('Проверка подписи не настроена'));
  await click('Обновить приложение');await click('Отмена');
  assert(!calls.some(x=>x[0]==='selfupdate'));
- await click('Обновить приложение');await click('Установить версию 0.8.1');
+ await click('Обновить приложение');await click('Установить версию 0.9.1');
  assert.equal(reloads,0);assert(contains('Ожидалась версия'));
  await click('Настройки');await click('Проверить обновления');
- data.live='0.8.1';
- await click('Обновить приложение');await click('Установить версию 0.8.1');
+ data.live='0.9.1';
+ await click('Обновить приложение');await click('Установить версию 0.9.1');
  assert.equal(reloads,1);delete data.live;await click('Настройки');
- assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.8.1','b'.repeat(64),'stable','https']);
- data.check='0.8.2 '+'c'.repeat(64)+' stable usign';
+ assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.9.1','b'.repeat(64),'stable','https']);
+ data.check='0.9.2 '+'c'.repeat(64)+' stable usign';
  await click('Проверить обновления');assert(contains('подпись usign'));
- data.check='0.8.2 bad stable https';await click('Проверить обновления');
+ data.check='0.9.2 bad stable https';await click('Проверить обновления');
  assert(!find('Обновить приложение'));
  assert.equal(storage.size,0);
  await click('Обновления');
@@ -215,5 +217,14 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  assert.equal(writes.at(-1)[1],'');assert(!JSON.stringify(calls).includes(secret));
  assert(!checkbox('Токен бота').value);await click('Отправить тест');
  await click('Отключить и удалить токен');await click('Удалить токен');assert(!find('Отправить тест'));
+ await click('Обновления');await click('Обновить все (57)');
+ const guard=checkbox('Таймер восстановления');assert.equal(guard.value,'0');
+ guard.value='180';guard.onchange();
+ await click('Обновить');assert(contains('Подтвердите доступ за 180'));
+ assert(calls.some(args=>args.slice(0,4).join(' ')==='apply guarded 180 upgrade'));
+ main.replaceChildren(view.render());await tick();
+ assert(contains('Подтвердите доступ за 180'));
+ await click('Доступ подтверждаю');assert(contains('Доступ подтверждён'));
+ await click('Обзор');assert(contains('⚠ WAN активна'));
  console.log('UI OK');
 })();
