@@ -27,13 +27,14 @@ set -eu
 [ "$(id -u)" = 0 ] && [ -f /etc/openwrt_release ] && [ -d /www/luci-static/resources ] || { echo 'Нужны OpenWrt, LuCI и права root'; exit 1; }
 case "${1:-install}" in
 remove)
+ if [ -x /usr/libexec/batchpkg ]; then /usr/libexec/batchpkg schedule off 3 | grep -qx 'BATCHPKG_STATUS=0' || exit 1; fi
 """
 script+=f' rm -f {alias}\n'
 for name in files: script+=f' rm -f {name}\n'
 script+="""
  ;;
 install)
- for util in flock jsonfilter sysupgrade tar; do command -v "$util" >/dev/null || { echo "Не найден $util"; exit 1; }; done
+ for util in flock jsonfilter sysupgrade tar gunzip sha256sum; do command -v "$util" >/dev/null || { echo "Не найден $util"; exit 1; }; done
  [ -x /usr/bin/apk ] || exit 1
  apk query --fields name,version --format json --upgradable --available '*' >/dev/null
 """
@@ -64,3 +65,12 @@ elif Path(str(installer)+'.sig').exists():
  raise SystemExit('Stale signature for unsigned release')
 for name in ['stable','development']:
  (channels/(name+'.txt')).write_text(version+' '+sha256(installer.read_bytes()).hexdigest()+'\n')
+
+# Keep the copy-and-paste command tied to this exact installer.
+readme=base/'README.md'
+before,rest=readme.read_text().split('<!-- wget:start -->')
+_,after=rest.split('<!-- wget:end -->')
+digest=sha256(installer.read_bytes()).hexdigest()
+url='https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/main/'+installer.name
+command="""(f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" %s && sum=$(sha256sum "$f") && { [ "${sum%%%% *}" = %s ] || { echo 'Ошибка SHA-256'; exit 1; }; } && sh "$f")""" % (url,digest)
+readme.write_text(before+'<!-- wget:start -->\n```sh\n'+command+'\n```\n<!-- wget:end -->'+after)

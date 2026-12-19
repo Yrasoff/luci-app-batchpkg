@@ -3,7 +3,7 @@ set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export PATH="$d:$PATH" d
-sed -e "s|^admin_key=.*|admin_key=$d/admin.pub|" -e "s|^release_key=.*|release_key=$d/release.pub|" -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
+sed -e "s|^cron_service=.*|cron_service=$d/cron-service|" -e "s|^cron_dir=.*|cron_dir=$d/cron|" -e "s|^admin_key=.*|admin_key=$d/admin.pub|" -e "s|^release_key=.*|release_key=$d/release.pub|" -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
 cat > "$d/apk" <<'MOCK'
 #!/bin/sh
 case "$1" in
@@ -18,14 +18,15 @@ case "$1" in
       *) echo "( 1/1) ${ACTION:-Upgrading} ${PKG:-app} (1 -> ${VERSION:-2})" ;;
     esac
     exit "${FAIL:-0}" ;;
- query) echo "$*" >>"$d/queries"; echo '[]' ;;
+ query) echo "$*" >>"$d/queries"; if [ "$3" = name,version ] && [ "$6" = --installed ]; then echo '[{"name":"app","version":"1"}]'; exit; fi; echo '[]' ;;
  upgrade|add|del|fix) echo "$*" >> "$d/changed"; exit "${RESULT:-0}" ;;
 esac
 MOCK
 cat > "$d/sysupgrade" <<'MOCK'
 #!/bin/sh
 [ "${BAD:-0}" = 0 ] || exit 1
-tar -czf "$2" -C "$d" helper
+[ "$1" = -k ] || exit 1
+tar -czf "$3" -C "$d" helper
 MOCK
 echo '#!/bin/sh
 echo "disk 65536 0 65536 0% /"' > "$d/df"
@@ -119,18 +120,18 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.6.1
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.7.1
 check 0 check
-echo "$out" | grep -q '^0.6.1 .* stable https$'
-check 1 selfupdate 0.6.1 "$HASH" development https
-check 1 selfupdate 0.6.1 "$HASH" stable usign
-check 1 selfupdate 0.6.1 incorrect stable https
+echo "$out" | grep -q '^0.7.1 .* stable https$'
+check 1 selfupdate 0.7.1 "$HASH" development https
+check 1 selfupdate 0.7.1 "$HASH" stable usign
+check 1 selfupdate 0.7.1 incorrect stable https
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH" stable https
 echo '#' >> "$d/future"
-check 1 selfupdate 0.6.1 "$HASH" stable https
+check 1 selfupdate 0.7.1 "$HASH" stable https
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.6.1 "$HASH" stable https
+check 0 selfupdate 0.7.1 "$HASH" stable https
 grep -q updated "$d/done"
 rm "$d/done"
 echo test > "$d/release.pub"
@@ -140,14 +141,14 @@ cat > "$d/usign" <<'MOCK'
 MOCK
 chmod +x "$d/usign"
 check 0 check
-echo "$out" | grep -q '^0.6.1 .* stable usign$'
-check 1 selfupdate 0.6.1 "$HASH" stable https
-check 1 selfupdate 0.6.1 "$HASH" stable usign
+echo "$out" | grep -q '^0.7.1 .* stable usign$'
+check 1 selfupdate 0.7.1 "$HASH" stable https
+check 1 selfupdate 0.7.1 "$HASH" stable usign
 echo invalid > "$d/mock.sig"
-check 1 selfupdate 0.6.1 "$HASH" stable usign
+check 1 selfupdate 0.7.1 "$HASH" stable usign
 test ! -f "$d/done"
 echo verified > "$d/mock.sig"
-check 0 selfupdate 0.6.1 "$HASH" stable usign
+check 0 selfupdate 0.7.1 "$HASH" stable usign
 grep -q updated "$d/done"
 echo 'update tests OK'
 check 2 suggest extra0 '../bad'
@@ -159,6 +160,31 @@ grep -q -- '--from repositories --available active$' "$d/queries"
 check 0 suggest active
 test "$("$d/helper" updates)" = '[]'
 check 0 unhold active
+mkdir "$d/cron"
+cat > "$d/crontab" <<'MOCK'
+#!/bin/sh
+[ "$1" = -c ] && [ "$2" = "$d/cron" ] && cp "$3" "$d/cron/root"
+MOCK
+cat > "$d/cron-service" <<'MOCK'
+#!/bin/sh
+case "$1" in enabled) exit 0;; start) touch "$d/started";; *) exit 1;; esac
+MOCK
+echo '#!/bin/sh
+[ "$1" != crond ] || [ -f "$d/started" ]' > "$d/pidof"
+chmod +x "$d/crontab" "$d/cron-service" "$d/pidof"
+check 2 schedule weekly 24
+check 2 schedule 'daily;bad' 0
+check 0 schedule daily 3
+test -f "$d/started"
+echo '1 2 * * * /other' >> "$d/cron/root"
+check 0 schedule weekly 7
+grep -Fqx '0 7 * * 0 /usr/libexec/batchpkg scheduled # batchpkg' "$d/cron/root"
+test "$(wc -l < "$d/cron/root")" = 2
+"$d/helper" policy > "$d/policy"
+grep -q '^weekly 7 0 65536' "$d/policy"
+check 0 schedule off 3
+test "$(cat "$d/cron/root")" = '1 2 * * * /other'
+check 2 retention 7
 check 2 destination '/tmp/test'
 # Simulate a mount record, substituting the test account and a temporary path.
 mkdir "$d/Disk One"
@@ -175,6 +201,33 @@ test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 2
 check 0 preview upgrade app
 check 0 apply upgrade app
 test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 3
+dir=$(find "$d/Disk One" -name 'batchpkg-*' -type d)
+current=$(cat "$dir/.latest")
+check 0 verify "$current"
+check 0 manifest "$current"
+echo "$out" | grep -q '^---FILES---'
+check 1 verify '../helper'
+check 1 manifest 'config.tar.gz'
+ln -s "$d/helper" "$dir/config-19990101-121212-abcdef.tar.gz"
+check 1 verify config-19990101-121212-abcdef.tar.gz
+rm "$dir/config-19990101-121212-abcdef.tar.gz"
+"$d/helper" archive "$current" | cmp - "$dir/$current"
+cp "$dir/$current" "$dir/config-19990101-121212-abcdef.tar.gz"
+check 0 verify config-19990101-121212-abcdef.tar.gz
+echo corrupted >> "$dir/$current.json"
+check 1 verify "$current"
+check 1 manifest "$current"
+check 2 retention 1
+check 0 retention 3
+BAD=1 check 1 snapshot
+test "$(find "$dir" -name '*.tar.gz' | wc -l)" = 4
+"$d/helper" scheduled >/dev/null
+test "$(find "$dir" -name '*.tar.gz' | wc -l)" = 4
+test "$(find "$dir" -name '*.json' | wc -l)" = 3
+test -f "$dir/config-19990101-121212-abcdef.tar.gz"
+check 0 verify "$(cat "$dir/.latest")"
+grep -q 'scheduled код=0' "$d/state/history"
+rm "$dir/config-19990101-121212-abcdef.tar.gz"
 check 0 preview upgrade app
 cp "$d/state/config.tar.gz" "$d/old"
 : >"$d/mounts"

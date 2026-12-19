@@ -41,6 +41,9 @@
         ],
         "/usr/libexec/batchpkg repometa *": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg policy": [
+          "exec"
         ]
       }
     },
@@ -80,6 +83,21 @@
           "exec"
         ],
         "/usr/libexec/batchpkg suggest *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg archive *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg manifest *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg verify *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg retention *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg schedule *": [
           "exec"
         ]
       }
