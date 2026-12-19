@@ -27,10 +27,10 @@ return view.extend({
  handleSave:null, handleSaveApply:null, handleReset:null,
  render:function() {
   const panel = E('div'), log = E('pre',{style:'white-space:pre-wrap;max-height:22em;overflow:auto'});
-  const root = E('div',{},[E('h2',{},'Пакеты группой · 0.2.0'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. Метка ⚠ указывает на возможное влияние на систему или сеть.'),panel,log]);
+  const root = E('div',{},[E('h2',{},'Пакеты группой · 0.3.0'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. ⚠ отмечает системные пакеты и версии, которых нет в текущих индексах.'),log,panel]);
   const readonly = !L.hasViewPermission();
   const read=key=>fs.exec_direct(helper,[key],'text');
-  let held=new Set(), storage='';
+  let local=new Set(), held=new Set(), storage='';
   async function settings() {
    const lines=(await read('info')).trim().split('\n');
    storage=lines.shift();
@@ -49,6 +49,10 @@ return view.extend({
    const newer = await query('updates');
    current = new Map(installed.map(p=>[p.name,p.version]));
    updates = newer;
+   const versions=await query('versions');
+   if (!versions.length && current.size) throw Error('Нет версий в индексах. Нажмите «Обновить списки».');
+   const known=new Set(versions.map(p=>p.name+'='+p.version));
+   local=new Set([...current].filter(([n,v])=>!known.has(n+'='+v)).map(([n])=>n));
    catalog = null;
   }
   async function task(message, fn) {
@@ -75,10 +79,10 @@ return view.extend({
    const args=[add?'add':'upgrade',...names];
    task('Проверка зависимостей',async()=>{
     const plan=await execute(['preview',...args]);
-    const special=names.filter(n=>sensitive.test(n));
+    const special=names.filter(n=>sensitive.test(n)||local.has(n));
     return ()=>ui.showModal('План изменений · ' + names.length,[
      E('p',{},[txt('Выбраны ' + names.join(', '))]),
-     E('p',{},[txt('APK может изменить зависимости. Сохраните резервную копию. Возможна потеря доступа к роутеру. Автоотката нет.')]),
+     E('p',{},[txt('APK может изменить зависимости. Перед установкой будет создана копия настроек в /tmp/luci-batchpkg/config.tar.gz до перезагрузки. Скачайте важные настройки заранее. Возможна потеря доступа к роутеру. Автоотката нет.')]),
      E('strong',{},[txt(special.length?'⚠ Проверьте отдельно ' + special.join(', '):'')]),
      E('pre',{style:'white-space:pre-wrap;max-height:40vh;overflow:auto'},[txt(plan || 'APK не сообщил об изменениях')]),
      bar(button('Отмена',()=>ui.hideModal()),button(add?'Установить':'Обновить',()=>{
@@ -111,6 +115,10 @@ return view.extend({
     panel.append(list);
    }
    if (!current) return;
+   panel.append(bar(button('Проверить сеть',()=>task('Диагностика',async()=>{log.textContent=await read('health');})),
+    button('Нет точной версии в репозиториях ('+local.size+')',()=>{
+     log.textContent='Возможны локальные сборки, старые версии или неполные индексы.\n'+[...local].sort().map(n=>n+' '+current.get(n)).join('\n');
+    })));
    const rows=new Map();
    for (const p of (add?catalog:updates)) {
     if (current.has(p.name)===add) continue;
@@ -142,7 +150,7 @@ return view.extend({
      cb.disabled=held.has(name)||readonly;
      cb.checked=selected.has(name);
      cb.onchange=()=>{if(cb.checked) selected.add(name); else selected.delete(name); count();};
-     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', ')),readonly?txt(''):button(held.has(name)?'Вернуть':'Исключить',()=>toggle(name,add))].map(v=>E('td',{'class':'td'},[v]))));
+     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)||local.has(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', ')),readonly?txt(''):button(held.has(name)?'Вернуть':'Исключить',()=>toggle(name,add))].map(v=>E('td',{'class':'td'},[v]))));
     }
     grid.replaceChildren(filtered.length?table:E('p',{},'Список пуст. Проверьте фильтр и обновите списки репозиториев.'));
    }
@@ -152,7 +160,7 @@ return view.extend({
     page=0; every.disabled=readonly||!!q||!allowed.length; renderPage();
    };
    const actions=bar(search,button('Очистить выбор',()=>{selected.clear();renderPage();}),review);
-   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!held.has(n)&&!sensitive.test(n)) selected.add(n);});renderPage();}),every);
+   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!held.has(n)&&!sensitive.test(n)&&!local.has(n)) selected.add(n);});renderPage();}),every);
    panel.append(actions,bar(prev,info,next),grid);
    renderPage();
   }

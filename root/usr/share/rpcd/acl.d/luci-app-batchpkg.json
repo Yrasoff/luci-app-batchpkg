@@ -23,6 +23,12 @@
         ],
         "/usr/libexec/batchpkg progress": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg versions": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg health": [
+          "exec"
         ]
       }
     },

@@ -49,6 +49,42 @@ check_plan() {
  case "$free:$need" in *[!0-9:]*|:*|*:) echo 'Не удалось оценить место'; return 1;; esac
  [ "$free" -ge "$((need+4096))" ] || { echo 'Не хватает места с резервом 4 МиБ'; return 1; }
 }
+kernel_guard() {
+ if grep -Fxq kernel "$state/names"; then
+   echo 'Замена ядра заблокирована. Используйте обновление прошивки.'
+   return 1
+ fi
+ grep -q '^kmod-' "$state/names" || return 0
+ running=$(uname -r)
+ abi=$(apk query --installed --fields version --format json kernel | jsonfilter -e '@[0].version') || return 1
+ case "$abi" in "$running"|"${running}~"*|"${running}-"*) ;; *) echo "Ядро $running не соответствует пакету $abi"; return 1;; esac
+ echo "Ядро $running, пакет $abi. Зависимости модулей проверены решателем APK."
+}
+backup() {
+ stage 'Сохранение конфигурации'
+ archive="$state/config.new.tar.gz"
+ rm -f "$archive" || return 1
+ if sysupgrade -b "$archive" && [ -s "$archive" ] && tar -tzf "$archive" >"$state/contents" && [ -s "$state/contents" ]; then
+   chmod 600 "$archive" && mv "$archive" "$state/config.tar.gz" || return 1
+   echo "Конфигурация сохранена в $state/config.tar.gz"
+ else
+   rm -f "$archive"
+   echo 'Нет проверенной копии конфигурации. Установка отменена.'
+   return 1
+ fi
+}
+health() {
+ lan=нет; route=нет; wifi=0; ssh=нет
+ if ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then lan=да; fi
+ if ip route show default 2>/dev/null | grep -q '^default'; then route=да; fi
+ if command -v iw >/dev/null; then
+   wifi=$(iw dev 2>/dev/null | awk '$1=="type"{ap=($2=="AP")} ap && $1=="channel"{n++;ap=0} END{print n+0}')
+ else
+   wifi='нет iw'
+ fi
+ if pidof dropbear >/dev/null || pidof sshd >/dev/null; then ssh=да; fi
+ echo "LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh"
+}
 transaction() {
  case "$1" in add|upgrade) op=$1; shift ;; *) return 2;; esac
  [ "$#" -gt 0 ] || return 2
@@ -61,7 +97,7 @@ transaction() {
  rc=$?
  cat "$state/simulation"
  [ "$rc" = 0 ] || return "$rc"
- check_plan || return 1
+ check_plan && kernel_guard || return 1
  { printf '%s\n' "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
  if [ "$action" = preview ]; then
    mv "$state/request" "$state/confirmed"
@@ -69,8 +105,21 @@ transaction() {
  fi
  [ -s "$state/confirmed" ] && [ "$(cat "$state/request")" = "$(cat "$state/confirmed")" ] || { echo 'План изменился. Откройте его заново.'; return 1; }
  rm -f "$state/confirmed" || return 1
+ history "Начало $op ($#)"
+ backup || return 1
+ before=$(health)
  stage 'Установка пакетов'
  apk "$op" "$@"
+ result=$?
+ stage 'Проверка сети, Wi-Fi и SSH'
+ sleep 2
+ after=$(health)
+ echo "До: $before"
+ echo "После: $after"
+ history "До: $before"
+ history "После: $after"
+ if [ "$before" != "$after" ]; then echo '⚠ Состояние изменилось. Проверьте соединение.'; fi
+ return "$result"
 }
 run() {
  case "$action" in
@@ -80,6 +129,8 @@ run() {
  esac
 }
 case "$1" in
+ versions) exec apk query --fields name,version --format json --from repositories --available '*' ;;
+ health) health; exit 0 ;;
  installed) exec apk query --fields name,version --format json --installed --from system '*' ;;
  updates) exec apk query --fields name,version --format json --upgradable --available '*' ;;
  catalog) exec apk query --fields name,version,description --format json --available '*' ;;
