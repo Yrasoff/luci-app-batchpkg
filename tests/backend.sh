@@ -3,7 +3,7 @@ set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export PATH="$d:$PATH" d
-sed -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
+sed -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
 cat > "$d/apk" <<'MOCK'
 #!/bin/sh
 case "$1" in
@@ -12,7 +12,7 @@ case "$1" in
     echo "After this operation, ${SIZE:-53} KiB of additional disk space will be used."
     echo "( 1/1) ${ACTION:-Upgrading} ${PKG:-app} (1 -> ${VERSION:-2})"
     exit "${FAIL:-0}" ;;
- query) echo '[]' ;;
+ query) echo "$*" >>"$d/queries"; echo '[]' ;;
  upgrade|add) echo "$*" >> "$d/changed"; exit "${RESULT:-0}" ;;
 esac
 MOCK
@@ -24,6 +24,7 @@ MOCK
 echo '#!/bin/sh
 echo "disk 65536 0 65536 0% /"' > "$d/df"
 echo '#!/bin/sh
+if [ "$1" = -i ]; then printf "%s\n" extra0 extra1 active;exit;fi
 echo "${ABI:-$(uname -r)~test}"' > "$d/jsonfilter"
 for cmd in sleep ubus pidof ip iw nslookup;do echo '#!/bin/sh
 exit 0' > "$d/$cmd"; done
@@ -82,14 +83,49 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.4.1
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.4.2
 check 0 check
-check 1 selfupdate 0.4.1 incorrect
+check 1 selfupdate 0.4.2 incorrect
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH"
 echo '#' >> "$d/future"
-check 1 selfupdate 0.4.1 "$HASH"
+check 1 selfupdate 0.4.2 "$HASH"
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.4.1 "$HASH"
+check 0 selfupdate 0.4.2 "$HASH"
 grep -q updated "$d/done"
 echo '0.4 tests OK'
+check 2 suggest extra0 '../bad'
+check 0 suggest extra0 extra1
+"$d/helper" updates
+"$d/helper" versions
+grep -q -- '--upgradable --available active$' "$d/queries"
+grep -q -- '--from repositories --available active$' "$d/queries"
+check 0 suggest active
+test "$("$d/helper" updates)" = '[]'
+check 0 unhold active
+check 2 destination '/tmp/test'
+# Simulate a mount record, substituting the test account and a temporary path.
+mkdir "$d/Disk One"
+mntid=$(cd "$d/Disk One" && exec 8<. && awk '$1=="mnt_id:"{print $2}' /proc/self/fdinfo/8)
+printf '%s 1 1:1 / %s/Disk\\040One rw,relatime - ext4 /dev/sda1 rw\n' "$mntid" "$d" > "$d/mounts"
+sed -i -e 's@\$5 ~ /.* \&\& \$6 ~@\$6 ~@' -e "s/+0\[\[:space:\]\]/+$(id -u)[[:space:]]/" "$d/helper"
+key=$("$d/helper" storage | awk 'NR==2{print $1}')
+test "${#key}" = 64
+check 0 destination "$key"
+check 0 snapshot
+check 0 snapshot
+test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 2
+"$d/helper" download | tar -tzf - | grep -q helper
+check 0 preview upgrade app
+check 0 apply upgrade app
+test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 3
+check 0 preview upgrade app
+cp "$d/state/config.tar.gz" "$d/old"
+: >"$d/mounts"
+check 1 snapshot
+check 1 apply upgrade app
+cmp "$d/old" "$d/state/config.tar.gz"
+test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 3
+check 0 destination ram
+check 0 snapshot
+echo '0.4.1 storage and exclusions OK'

@@ -21,7 +21,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
  const arr=names.map(name=>({name,version:'2','file-size':1024}));
- const data={info:'disk',stats:'26661716 1998416 6.12.112 4 stable 4081',versions:arr,
+ const data={info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
  history:'ok',check:'0.4.0 abc',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
@@ -29,11 +29,13 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const fs={exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
   calls.push(args);
+  if(cmd==='suggest') data.info='disk\n'+args.slice(1).join('\n');
+  if(cmd==='destination') data.storage=op+' yes batchpkg-123456\n'+op+' /mnt/Disk One\n';
   if(cmd==='hold')data.info='disk\n'+op;
   if(cmd==='unhold')data.info='disk';
   if(cmd==='download')return data.download;
   if(cmd==='preview')return 'Need to download 11 KiB of packages.\nAfter this operation, 0 B of additional disk space will be used.\n'+pack.map((n,i)=>'('+ (i+1)+'/'+pack.length+') '+(op==='add'?'Installing ':'Upgrading ')+n+' (1 -> 2)').join('\n')+'\nBATCHPKG_STATUS=0\n';
-  if(['check','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
+  if(['suggest','destination','check','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
   assert(cmd in data,cmd);return data[cmd];
  }};
  const view=new Function('view','E','fs','ui','L',code)({extend:x=>x},E,fs,ui,{hasViewPermission:()=>true});
@@ -48,7 +50,21 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  }
  await tick();
  await click('Обзор');assert(contains('Старая версия вне индекса (58)'));assert(contains('Без совпадения и обновлений (5)'));
- await click('Проверить сеть');await click('Обновления');
+ assert(contains('Проверка сети ещё не выполнялась.'));
+ await click('Проверить сеть');assert(!contains('Проверка сети ещё не выполнялась.'));
+ assert(elements().some(n=>n.tag==='pre'&&n.children.includes('SSH')));
+ data.health='new status';await click('Проверить сеть');assert(contains('new status')&&!contains('SSH'));
+ await click('Выбрать для исключения');await click('Отмена');assert(!calls.some(a=>a[0]==='suggest'));
+ await click('Выбрать для исключения');assert(find('Добавить в исключения').disabled);
+ const one=checkbox('extra0');one.checked=true;one.onchange();await click('Добавить в исключения');
+ assert(contains('Без совпадения и обновлений (4)'));
+ await click('Выбрать для исключения');await click('Выбрать все');await click('Добавить в исключения');
+ assert.equal(calls.filter(a=>a[0]==='suggest').at(-1).length,5);
+ await click('Обновления');
+ const tip=elements().find(n=>n.role==='tooltip'),icon=checkbox('Описание категорий');
+ assert(tip.hidden);icon.onfocus();assert(!tip.hidden&&tip.children.length===4);
+ icon.onkeydown({key:'Escape'});assert(tip.hidden);
+ const wrap=elements().find(n=>n.children.includes(icon));wrap.onmouseenter();assert(!tip.hidden);wrap.onmouseleave();assert(tip.hidden);
  await click('Выбрать обычные');await click('→');await click('Проверить выбранные');
  const targets=calls.find(a=>a[0]==='preview');
  assert.equal(targets.length-2,55);
@@ -64,7 +80,10 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  await click('Установленные');await click('Исключить');await click('Исключения');await click('Вернуть');
  await click('Доступные');const cb=checkbox('newpkg');cb.checked=true;cb.onchange();await click('Проверить выбранные');await click('Установить');
  assert(calls.some(a=>a.join(' ')==='apply add newpkg'));
- await click('Резервные копии');await click('Создать копию');assert(!find('Скачать архив').disabled);
+ await click('Резервные копии');assert(contains('/tmp/luci-batchpkg/config.tar.gz'));
+ const dest=elements().find(n=>n.tag==='select');dest.value='a'.repeat(64);
+ await click('Сохранить место');assert(contains('/mnt/Disk One/batchpkg-123456'));
+ await click('Создать копию');assert(!find('Скачать архив').disabled);
  const original=global.setTimeout;
  global.setTimeout=f=>{f();};
  await click('Скачать архив');assert(downloaded);

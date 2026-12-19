@@ -19,7 +19,7 @@ install)
 """
 for name,p in files.items():
  if p.suffix=='.json':json.loads(p.read_text())
- script+=f" mkdir -p {Path(name).parent}\n cat >{name} <<'END_BATCHPKG'\n{p.read_text()}END_BATCHPKG\n chmod {755 if not p.suffix else 644} {name}\n"
+ script+=f" mkdir -p {Path(name).parent}\n cat >{name}.new <<'END_BATCHPKG'\n{p.read_text()}END_BATCHPKG\n chmod {755 if not p.suffix else 644} {name}.new\n mv -f {name}.new {name}\n"
 script+="""
  ;;
 *) exit 2 ;;
@@ -28,11 +28,11 @@ rm -f /tmp/luci-indexcache*
 /etc/init.d/rpcd restart
 echo 'Готово. Войдите в LuCI заново и обновите страницу.'
 """
-(base/'batchpkg-0.4.0.sh').write_text(script, encoding='utf-8')
+(base/'batchpkg-0.4.1.sh').write_text(script, encoding='utf-8')
 from hashlib import sha256
 channels=base/'channels'
 channels.mkdir(exist_ok=True)
-installer=base/'batchpkg-0.4.0.sh'
+installer=base/'batchpkg-0.4.1.sh'
 installer.chmod(0o755)
 for name in ['stable','development']:
- (channels/(name+'.txt')).write_text('0.4.0 '+sha256(installer.read_bytes()).hexdigest()+'\n')
+ (channels/(name+'.txt')).write_text('0.4.1 '+sha256(installer.read_bytes()).hexdigest()+'\n')

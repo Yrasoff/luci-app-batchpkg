@@ -4,7 +4,7 @@ umask 077
 state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
-version=0.4.0
+version=0.4.1
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -111,19 +111,125 @@ kernel_guard() {
  case "$abi" in "$running"|"${running}~"*|"${running}-"*) ;; *) echo "Ядро $running не соответствует пакету $abi"; return 1;; esac
  echo "Ядро $running, пакет $abi. Зависимости модулей проверены решателем APK."
 }
-backup() {
- stage 'Сохранение конфигурации'
- archive="$state/config.new.tar.gz"
- rm -f "$archive" || return 1
- if sysupgrade -b "$archive" && [ -s "$archive" ] && tar -tzf "$archive" >"$state/contents" && [ -s "$state/contents" ]; then
-   chmod 600 "$archive" && mv "$archive" "$state/config.tar.gz" || return 1
-   echo "Конфигурация сохранена в $state/config.tar.gz"
+# The UI sends only an ID from the mount list, never a filesystem path.
+destination=/etc/batchpkg.destination
+mounts=/proc/self/mountinfo
+target=ram
+folder=
+if [ -f "$destination" ]; then
+ read -r target folder < "$destination" || target=invalid
+fi
+mount_list() {
+ awk '$5 ~ /^\/(mnt|media|tmp\/mnt)(\/|$)/ && $6 ~ /^rw(,|$)/ && $5 !~ /\\(011|012)/ {print $1,$5}' "$mounts" |
+ while read -r id encoded; do
+   key=$(printf '%s' "$encoded" | sha256sum) || continue
+   printf '%s %s %s\n' "${key%% *}" "$id" "$encoded"
+ done
+}
+enter_mount() {
+ row=$(mount_list | awk -v k="$1" '$1==k {print $2,$3;exit}')
+ [ -n "$row" ] || return 1
+ id=${row%% *}
+ path=$(printf '%b' "${row#* }")
+ cd -P "$path" || return 1
+ [ "$(pwd -P)" = "$path" ] || return 1
+ # Pin the working directory and check the actual mount, including after an unplug.
+ exec 8<. || return 1
+ actual_id=$(awk '$1=="mnt_id:"{print $2}' /proc/self/fdinfo/8)
+ [ "$actual_id" = "$id" ]
+}
+private_dir() {
+ ls -ldn "$1" | grep -Eq '^drwx------[[:space:]]+[0-9]+[[:space:]]+0[[:space:]]'
+}
+enter_store() {
+ if [ "$target" = ram ]; then cd "$state"; return $?; fi
+ enter_mount "$target" || return 1
+ echo "$folder" | grep -Eq '^batchpkg-[a-zA-Z0-9]{6}$' || return 1
+ [ ! -L "$folder" ] && cd -P "$folder" && private_dir . || return 1
+ exec 8<. || return 1
+ [ "$(awk '$1=="mnt_id:"{print $2}' /proc/self/fdinfo/8)" = "$id" ]
+}
+choose_store() (
+ [ "$#" = 1 ] || return 2
+ case "$1" in
+  ram) printf 'ram\n' > "$destination.new" || return 1 ;;
+  *)
+   echo "$1" | grep -Eq '^[0-9a-f]{64}$' || return 2
+   enter_mount "$1" || { echo 'Диск недоступен или доступен только для чтения'; return 1; }
+   if [ "$target" = "$1" ] && (enter_store); then return 0; fi
+   dir=$(mktemp -d batchpkg-XXXXXX) || return 1
+   if ! private_dir "$dir"; then
+     rmdir "$dir"
+     echo 'Диск не поддерживает закрытую папку root с правами 700. Проверьте параметры монтирования.'
+     return 1
+   fi
+   echo "$1 $dir" > "$destination.new" || return 1 ;;
+ esac
+ mv "$destination.new" "$destination"
+)
+storage_info() {
+ if (enter_store) 2>/dev/null; then available=yes; else available=no; fi
+ echo "$target $available $folder"
+ mount_list | while read -r key id encoded; do
+   printf '%s %b\n' "$key" "$encoded"
+ done
+}
+last_file() {
+ if [ "$target" = ram ]; then file=config.tar.gz
  else
-   rm -f "$archive"
-   echo 'Нет проверенной копии конфигурации. Установка отменена.'
+   [ -f .latest ] && [ ! -L .latest ] && read -r file < .latest || return 1
+   echo "$file" | grep -Eq '^config-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}\.tar\.gz$' || return 1
+ fi
+ [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ]
+}
+backup() (
+ stage 'Сохранение конфигурации'
+ enter_store || { echo 'Хранилище недоступно. Подключите выбранный диск или смените место сохранения.'; return 1; }
+ tmp=$(mktemp -d .stage-XXXXXX) || return 1
+ trap 'rm -f "$tmp/config.tar.gz" "$tmp/latest"; rmdir "$tmp"' EXIT
+ archive="$tmp/config.tar.gz"
+ if ! sysupgrade -b - > "$archive" || [ ! -s "$archive" ] || ! tar -tzf "$archive" >"$state/contents" || [ ! -s "$state/contents" ]; then
+   echo 'Не удалось создать проверенную копию. Установка отменена.'
    return 1
  fi
-}
+ file=config.tar.gz
+ if [ "$target" != ram ]; then
+   file="config-$(date +%Y%m%d-%H%M%S)-${tmp#.stage-}.tar.gz"
+   [ ! -e "$file" ] && [ ! -L "$file" ] || return 1
+ fi
+ chmod 600 "$tmp/config.tar.gz" && mv "$tmp/config.tar.gz" "$file" || return 1
+ if [ "$target" != ram ]; then
+   echo "$file" > "$tmp/latest" && mv -f "$tmp/latest" .latest || return 1
+ fi
+ echo "Конфигурация сохранена в $(pwd -P)/$file"
+)
+# Query only installed names not listed in the exclusions file.
+candidates() (
+ kind=$1
+ if [ ! -s "$holds" ]; then set -- '*'
+ else
+   dir=$(mktemp -d "$state/names-XXXXXX") || exit 1
+   trap 'rm -f "$dir/list" "$dir/names" "$dir/allowed"; rmdir "$dir"' EXIT
+   apk query --fields name --format json --installed --from system '*' >"$dir/list" || exit 1
+   jsonfilter -i "$dir/list" -e '@[*].name' >"$dir/names" || exit 1
+   awk 'FILENAME==ARGV[1] {excluded[$0]=1;next} !($0 in excluded)' "$holds" "$dir/names" > "$dir/allowed" || exit 1
+   set --
+   while read -r pkg; do valid "$pkg" || exit 1; set -- "$@" "$pkg"; done < "$dir/allowed"
+   if [ "$#" = 0 ]; then echo '[]'; exit 0; fi
+ fi
+ if [ "$kind" = updates ]; then
+   apk query --fields name,version,file-size,description --format json --upgradable --available "$@"
+ else
+   apk query --fields name,version --format json --from repositories --available "$@"
+ fi
+)
+hold_many() (
+ [ "$#" -gt 0 ] || return 2
+ for n do valid "$n" || return 2; done
+ if [ -f "$holds" ]; then cat "$holds" > "$holds.new" || return 1; else : > "$holds.new" || return 1; fi
+ for n do grep -Fxq "$n" "$holds.new" || echo "$n" >> "$holds.new" || return 1; done
+ mv "$holds.new" "$holds"
+)
 health() {
  lan=нет; route=нет; wifi=0; ssh=нет
  if ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then lan=да; fi
@@ -154,6 +260,7 @@ transaction() {
    if held "$name"; then echo "Пакет исключён: $name"; return 1; fi
  done
  stage 'Проверка зависимостей и места'
+ (enter_store) 2>/dev/null || { echo 'Подключите диск для копий или смените хранилище'; return 1; }
  apk --simulate -vv "$op" "$@" > "$state/simulation" 2>&1
  rc=$?
  cat "$state/simulation"
@@ -184,6 +291,8 @@ transaction() {
 }
 run() {
  case "$action" in
+  destination) choose_store "$@" ;;
+  suggest) hold_many "$@" ;;
   settings) preferences "$@" ;;
   snapshot) backup ;;
   check) fetch_release && echo "$latest $digest" ;;
@@ -194,21 +303,21 @@ run() {
  esac
 }
 case "$1" in
- download) [ -s "$state/config.tar.gz" ] || exit 1; exec cat "$state/config.tar.gz" ;;
+ storage) storage_info; exit 0 ;;
+ download) enter_store && last_file || exit 1; exec cat "$file" ;;
  stats)
    bytes=0
-   if [ -s "$state/config.tar.gz" ]; then bytes=$(wc -c < "$state/config.tar.gz"); fi
+   bytes=$( (enter_store && last_file && wc -c < "$file") 2>/dev/null ) || bytes=0
    echo "$(free_kb /) $(free_kb /tmp) $(uname -r) $reserve $channel $bytes"
    exit 0 ;;
- versions) exec apk query --fields name,version --format json --from repositories --available '*' ;;
+ versions|updates) candidates "$1"; exit $? ;;
  health) health; exit 0 ;;
  installed) exec apk query --fields name,version,installed-size,description --format json --installed --from system '*' ;;
- updates) exec apk query --fields name,version,file-size,description --format json --upgradable --available '*' ;;
  catalog) exec apk query --fields name,version,description,file-size --format json --available '*' ;;
  info) echo "Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
        [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
- refresh|preview|apply|hold|unhold|snapshot|settings|check|selfupdate) action=$1; shift ;;
+ refresh|preview|apply|hold|unhold|snapshot|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
  *) exit 2 ;;
 esac
 exec 9>"$state/lock"
@@ -217,6 +326,6 @@ run "$@" </dev/null 2>&1
 rc=$?
 stage 'Завершено'
 case "$action" in
- apply|refresh|hold|unhold|snapshot|settings|selfupdate) history "$action код=$rc $(printf '%s' "$*" | cut -c1-240)" ;;
+ apply|refresh|hold|unhold|snapshot|settings|destination|suggest|selfupdate) history "$action код=$rc $(printf '%s' "$*" | cut -c1-240)" ;;
 esac
 printf '\nBATCHPKG_STATUS=%s\n' "$rc"
