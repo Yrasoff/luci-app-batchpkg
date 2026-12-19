@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=0.9.1
+version=0.99.1
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -70,7 +70,7 @@ history() {
  tail -n 40 "$state/history" > "$state/recent" && mv "$state/recent" "$state/history"
 }
 valid() {
- case "$1" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9+._-]*) return 1;; esac
+ case "$1" in ''|*.apk|[!a-zA-Z0-9]*|*[!a-zA-Z0-9+._-]*) return 1;; esac
 }
 held() { [ -f "$holds" ] && grep -Fxq "$1" "$holds"; }
 toggle() {

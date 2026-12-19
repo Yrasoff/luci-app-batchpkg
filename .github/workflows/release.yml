@@ -1,0 +1,93 @@
+name: OpenWrt
+on:
+  push:
+    branches: [main, rc/1.0.0]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test LuCI, installer and guard
+        run: |
+          python3 tools/build.py
+          git diff --exit-code
+          node tests/ui.cjs
+          python3 tests/audit.py
+          sh tests/install.sh
+          sh tests/wget.sh
+          sh tests/backend.sh
+          python3 tests/upgrade.py
+          python3 tests/guard.py
+      - name: SDK prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential gawk gettext libncurses-dev libssl-dev python3-setuptools rsync swig unzip zstd
+      - name: Compile APK
+        run: bash tools/sdk.sh
+      - name: Collect installer and checksums
+        run: |
+          version=$(sed -n 's/^PKG_VERSION:=//p' Makefile)
+          cp "batchpkg-$version.sh" dist/
+          (cd dist && sha256sum *.apk *.sh > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: batchpkg
+          path: dist/
+          if-no-files-found: error
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install playwright==1.55.0
+          "$RUNNER_TEMP/browser/bin/python" tests/screens.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: dist/*.png
+          if-no-files-found: error
+  publish:
+    needs: [build, screenshots]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(sed -n 's/^APP_RELEASE:=//p' Makefile)
+          tag=v$release
+          flags=()
+          if [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            flags+=(--prerelease)
+          elif [[ "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            exit 0
+          else
+            flags+=(--verify-tag)
+          fi
+          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$tag" ]]
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          (cd dist && sha256sum -c SHA256SUMS && sha256sum *.png >> SHA256SUMS)
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" \
+            --title "luci-app-batchpkg $release" --generate-notes

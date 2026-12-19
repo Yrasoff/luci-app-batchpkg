@@ -121,18 +121,18 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.9.2
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=1.0.0
 check 0 check
-echo "$out" | grep -q '^0.9.2 .* stable https$'
-check 1 selfupdate 0.9.2 "$HASH" development https
-check 1 selfupdate 0.9.2 "$HASH" stable usign
-check 1 selfupdate 0.9.2 incorrect stable https
+echo "$out" | grep -q '^1.0.0 .* stable https$'
+check 1 selfupdate 1.0.0 "$HASH" development https
+check 1 selfupdate 1.0.0 "$HASH" stable usign
+check 1 selfupdate 1.0.0 incorrect stable https
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH" stable https
 echo '#' >> "$d/future"
-check 1 selfupdate 0.9.2 "$HASH" stable https
+check 1 selfupdate 1.0.0 "$HASH" stable https
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.9.2 "$HASH" stable https
+check 0 selfupdate 1.0.0 "$HASH" stable https
 grep -q updated "$d/done"
 rm "$d/done"
 echo test > "$d/release.pub"
@@ -142,14 +142,14 @@ cat > "$d/usign" <<'MOCK'
 MOCK
 chmod +x "$d/usign"
 check 0 check
-echo "$out" | grep -q '^0.9.2 .* stable usign$'
-check 1 selfupdate 0.9.2 "$HASH" stable https
-check 1 selfupdate 0.9.2 "$HASH" stable usign
+echo "$out" | grep -q '^1.0.0 .* stable usign$'
+check 1 selfupdate 1.0.0 "$HASH" stable https
+check 1 selfupdate 1.0.0 "$HASH" stable usign
 echo invalid > "$d/mock.sig"
-check 1 selfupdate 0.9.2 "$HASH" stable usign
+check 1 selfupdate 1.0.0 "$HASH" stable usign
 test ! -f "$d/done"
 echo verified > "$d/mock.sig"
-check 0 selfupdate 0.9.2 "$HASH" stable usign
+check 0 selfupdate 1.0.0 "$HASH" stable usign
 grep -q updated "$d/done"
 echo 'update tests OK'
 check 2 suggest extra0 '../bad'
@@ -315,3 +315,6 @@ test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 3
 check 0 destination ram
 check 0 snapshot
 echo '0.4.1 storage and exclusions OK'
+for invalid in '--help' 'local.apk' 'a/b'; do
+ if sh "$d/helper" localmeta "$invalid"; then exit 1; else test "$?" = 2; fi
+done

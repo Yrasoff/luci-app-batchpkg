@@ -3,6 +3,41 @@
 'require fs';
 'require ui';
 
+// The LuCI theme sets the document language on each page load.
+const language=document.documentElement?.lang||document.body?.className?.match(/\blang_([\w-]+)/)?.[1]||'ru';
+const ru=/^ru([-_]|$)/i.test(language);
+const locale=ru?'ru-RU':'en-US';
+function tr(russian,english){return ru?russian:english;}
+// Translate known helper messages at the presentation boundary. APK logs stay verbatim.
+const messages={
+ 'WAN активна':'WAN up','LAN активна':'LAN up','веб-сервер':'Web server','маршрут IPv4':'IPv4 route',
+ 'точек AP с каналом':'APs with channel','процесс SSH':'SSH process','ответ шлюза':'Gateway response',
+ 'нет ответа':'no response','нет адреса':'no address','нет iw':'iw unavailable','нет nslookup':'nslookup unavailable',
+ 'До:':'Before:','После:':'After:','Доступно обновлений:':'Available updates:',
+ 'Нет доступных обновлений':'No updates available','без изменений':'unchanged',
+ 'отправлено в Telegram':'sent to Telegram','ошибка Telegram':'Telegram failed',
+ 'Проверка зависимостей и места':'Checking dependencies and space','Применение изменений APK':'Applying APK changes',
+ 'Сохранение конфигурации':'Saving configuration','Проверка сети, Wi-Fi и SSH':'Checking network, Wi-Fi and SSH',
+ 'Обновление индексов APK':'Refreshing APK indexes','Загрузка установщика':'Downloading installer',
+ 'Поиск обновлений':'Checking for updates','Отправка в Telegram':'Sending to Telegram',
+ 'Защита готова. Проверены копия настроек, запуск через procd и блокировка flock. Пакеты и настройки не изменялись.':'Guard ready. Snapshot, procd and flock checks passed. Packages and settings were unchanged.',
+ 'Доступ подтверждён. Настройки сохранены.':'Access confirmed. Settings retained.',
+ 'Защита не запущена. Пакеты не изменены.':'Guard failed to start. Packages were not changed.',
+ 'Таймер истёк. Файлы настроек не изменились. Проверьте связь.':'Timer expired. No configuration files changed. Check connectivity.',
+ 'По таймеру восстановлены настройки:':'Timeout restored settings:',
+ 'Восстановление неполное. Проверьте:':'Recovery incomplete. Check:',
+ 'Проверьте связь.':'Check connectivity.','Используйте архив настроек.':'Use the settings backup.',
+ 'Конфигурация сохранена в':'Configuration saved to','Менеджер занят':'Manager busy',
+ 'Сначала подтвердите доступ или дождитесь восстановления.':'Confirm access first or wait for recovery.',
+ 'SHA-256 совпадает. Архив читается.':'SHA-256 matched. Archive readable.',
+ 'Telegram подтвердил отправку':'Telegram confirmed delivery','Нет данных':'No data'
+};
+function statusText(value){
+ if(ru||typeof value!=='string'||!/[А-Яа-яЁё]/.test(value))return value;
+ for(const [key,en] of Object.entries(messages))value=value.split(key).join(en);
+ return value.replace(/(^|: )да(?= · |$)/gm,'$1yes').replace(/(^|: )нет(?= · |$)/gm,'$1no');
+}
+
 const helper = '/usr/libexec/batchpkg';
 const compact=window.matchMedia?.('(max-width: 900px)')||{matches:false};
 function mobileCard(name,check,category,fields,control) {
@@ -18,8 +53,8 @@ function mobileCard(name,check,category,fields,control) {
 }
 function mobileDialog(rows,checklist) {
  return E('div',{class:'bp53-dialog'},rows.map(r=>checklist?
-  mobileCard(r[1],r[0],null,[['Версия',r[2]]]):
-  mobileCard(r[0],null,r[3],[['Было',r[1]],['Будет',r[2]]])));
+  mobileCard(r[1],r[0],null,[[tr('Версия','Version'),r[2]]]):
+  mobileCard(r[0],null,r[3],[[tr('Было','Before'),r[1]],[tr('Будет','After'),r[2]]])));
 }
 const phoneStyle=`
 .bp53-item,.bp53-item * {box-sizing:border-box;min-width:0}
@@ -65,19 +100,20 @@ function bar(...nodes) {
 }
 async function query(key) {
  const result = await fs.exec_direct(helper,[key],'json');
- if (!Array.isArray(result)) throw Error('Нет данных от apk (' + key + ')');
+ if (!Array.isArray(result)) throw Error(tr('Нет данных от apk (','No data from apk (') + key + ')');
  return result;
 }
 async function execute(args) {
  const data = await fs.exec_direct(helper,args,'text',false,true);
  const status = /\nBATCHPKG_STATUS=(\d+)\s*$/.exec(data);
- if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
+ if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + tr(' (код ',' (code ') + status[1] + ')' : data || tr('Нет ответа','No response'));
  return data.slice(0,status.index);
 }
-const VERSION='0.9.1';
-const groups=['Обычные','Интерфейс','Сеть','Критические'];
+const VERSION='0.99.1';
+const RELEASE='1.0.0-rc.1';
+const groups=[tr('Обычные','Regular'),tr('Интерфейс','Interface'),tr('Сеть','Network'),tr('Критические','Critical')];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
-const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
+const tabs=[tr('Обзор','Overview'),tr('Обновления','Updates'),tr('Установленные','Installed'),tr('Доступные','Available'),tr('Исключения','Exclusions'),tr('Резервные копии','Backups'),tr('История','History'),tr('Настройки','Settings'),tr('О приложении','About')];
 const categoryRules=[
  [3,/^(kernel$|kmod-|.*firmware|base-files$|libc$|libgcc|busybox$|procd|apk|libubus|libubox|libuci($|[0-9])|libustream|libopenssl|libmbedtls|ucode$|ubus$|ubusd$|ubox$)/],
  [0,/^luci-i18n-/],
@@ -89,9 +125,9 @@ function group(n) {
 }
 function reason(n){
  const rule=categoryRules.find(([,re])=>re.test(n));
- if(!rule) return 'Имя не совпало с правилами для системных, сетевых и интерфейсных пакетов.';
- if(rule[0]===0) return 'Префикс luci-i18n- обозначает перевод интерфейса.';
- return 'Совпадение по имени «'+rule[1].exec(n)[0]+'». ';
+ if(!rule) return tr('Имя не совпало с правилами для системных, сетевых и интерфейсных пакетов.','The name did not match a system, network or interface rule.');
+ if(rule[0]===0) return tr('Префикс luci-i18n- обозначает перевод интерфейса.','The luci-i18n- prefix identifies a translation.');
+ return tr('Совпадение по имени «','Name matched «')+rule[1].exec(n)[0]+'». ';
 }
 function badge(n) {
  const g=group(n);
@@ -101,7 +137,7 @@ function size(value) {
  if (value==null||!Number.isFinite(+value)) return '—';
  let i=0, n=+value;
  while(n>=1024&&i<3){ n/=1024; i++; }
- return n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+['Б','КиБ','МиБ','ГиБ'][i];
+ return n.toLocaleString(locale,{maximumFractionDigits:2})+' '+[tr('Б','B'),tr('КиБ','KiB'),tr('МиБ','MiB'),tr('ГиБ','GiB')][i];
 }
 function select(items,value,change) {
  const el=E('select',{class:'cbi-input-select'},items.map(([v,label])=>E('option',{value:String(v)},[txt(label)])));
@@ -110,7 +146,7 @@ function select(items,value,change) {
  return el;
 }
 function table(headers,rows) {
- if(compact.matches&&typeof headers[0]==='string') return mobileDialog(rows,headers[0]==='Выбор');
+ if(compact.matches&&typeof headers[0]==='string') return mobileDialog(rows,headers[0]===tr('Выбор','Select'));
  const cell=(x,tag)=>E(tag,{class:tag,style:'vertical-align:middle;overflow-wrap:anywhere'},[typeof x==='string'?txt(x):x]);
  return E('div',{style:'overflow:auto;max-height:65vh'},[E('table',{class:'table'},[
   E('tr',{class:'tr'},headers.map(x=>cell(x,'th'))),
@@ -125,7 +161,7 @@ function details(label,s) {
 }
 function cards(items) {
  return E('div',{class:'bp53-metrics',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value,click,color])=>
-  E(click?'button':'div',{...(click?{type:'button',click,'aria-label':'Открыть · '+label}:{}),
+  E(click?'button':'div',{...(click?{type:'button',click,'aria-label':tr('Открыть · ','Open · ')+label}:{}),
    style:'display:block;box-sizing:border-box;min-width:0;width:100%;height:auto;white-space:normal;text-align:left;color:inherit;line-height:1.35;overflow-wrap:anywhere;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px;'+(click?'cursor:pointer;':'')+(color?'border-left:4px solid '+color:'')},[
    E('span',{style:'opacity:.8'},[txt(label+(click?' ›':''))]),E('strong',{style:'display:block;font-size:1.18em;margin-top:.25em'},[txt(value)])])));
 }
@@ -135,11 +171,11 @@ function parsePlan(plan) {
   const match=/^\( *\d+\/\d+\) (Installing|Upgrading|Replacing|Reinstalling|Purging) ([^\s@]+)(?:@\S+)? \(([^)]+)\)/.exec(line);
   if (!match) continue;
   const versions=match[3].split(' -> ');
-  rows.push([match[2],match[1]==='Installing'?'—':versions[0],match[1]==='Purging'?'Удалён':versions[versions.length-1]]);
+  rows.push([match[2],match[1]==='Installing'?'—':versions[0],match[1]==='Purging'?tr('Удалён','Removed'):versions[versions.length-1]]);
  }
  const down=/Need to download ([\d.]+ \w+) of packages/.exec(plan);
  const delta=/After this operation, ([\d.]+ \w+) of (additional disk space will be used|disk space will be freed)/.exec(plan);
- return {rows,download:down?down[1]:'нет данных',space:delta?(delta[2].startsWith('disk')?'−':'')+delta[1]:'нет данных'};
+ return {rows,download:down?down[1]:tr('нет данных','unknown'),space:delta?(delta[2].startsWith('disk')?'−':'')+delta[1]:tr('нет данных','unknown')};
 }
 function newer(v) {
  const a=v.split('.').map(Number), b=VERSION.split('.').map(Number);
@@ -152,7 +188,7 @@ return view.extend({
   const readonly=!L.hasViewPermission();
   const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
   const guardBar=E('div',{style:'scroll-margin-top:85px'});
-  const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt('Пакеты группой · '+VERSION)]),guardBar,header,nav,notice,panel]);
+  const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt(tr('Пакеты группой · ','Batch packages · ')+RELEASE)]),guardBar,header,nav,notice,panel]);
   let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
   let pageSize=compact.matches?25:50, missing=[], outdated=[], network='', networkAt='', last='', report='', versionInfo='';
   const read=k=>fs.exec_direct(helper,[k],'text');
@@ -160,8 +196,8 @@ return view.extend({
    const b=button(label,fn,primary); b.disabled=readonly||off; return b;
   };
   function show(text,log='',error=false) {
-   notice.replaceChildren(E('p',{style:error?'color:#d75158;white-space:pre-wrap':'white-space:pre-wrap'},[txt(text)]));
-   if(log) notice.append(details('Подробности APK',log));
+   notice.replaceChildren(E('p',{style:error?'color:#d75158;white-space:pre-wrap':'white-space:pre-wrap'},[txt(statusText(text))]));
+   if(log) notice.append(details(tr('Подробности APK','APK details'),log));
   }
   async function task(message,fn,progress=false) {
    if(busy) return;
@@ -170,7 +206,7 @@ return view.extend({
    const meter=E('progress',{style:'width:100%'});
    ui.showModal(message,[line,meter]);
    const timer=progress?setInterval(()=>read('progress').then(v=>{
-    if(v.trim()&&v.trim()!=='Завершено') line.textContent=v;
+    if(v.trim()&&v.trim()!=='Завершено') line.textContent=statusText(v);
    }).catch(()=>{}),1200):null;
    let next;
    try { next=await fn(); }
@@ -182,21 +218,21 @@ return view.extend({
   function locationText(){
    if(storeKey==='ram') return '/tmp/luci-batchpkg/config.tar.gz';
    const match=drives.find(([key])=>key===storeKey);
-   return (match?match[1]:'Диск недоступен')+'/'+folder+(ready?'':' · запись заблокирована');
+   return (match?match[1]:tr('Диск недоступен','Drive unavailable'))+'/'+folder+(ready?'':tr(' · запись заблокирована',' · writes blocked'));
   }
   function liveVersion(info){
    return /^batchpkg=(\d+\.\d+\.\d+)\s/.exec(info)?.[1];
   }
   async function settings(){
    const data=(await read('stats')).trim().split(/\s+/);
-   if(data.length!==8) throw Error('Проверьте версию серверной части и обновите страницу');
+   if(data.length!==8) throw Error(tr('Проверьте версию серверной части и обновите страницу','Check the backend version and reload the page'));
    stats=data;
    const lines=(await read('storage')).trimEnd().split('\n');
    const [key,status,dir]=lines.shift().split(' ');
    storeKey=key;ready=status==='yes';folder=dir||'';
    drives=lines.filter(Boolean).map(l=>[l.slice(0,64),l.slice(65)]);
    const info=await read('info');
-   if(liveVersion(info)!==VERSION) throw Error('На роутере '+(liveVersion(info)||'другая версия')+', в браузере '+VERSION+'. Заново откройте «Пакеты группой» через меню LuCI.');
+   if(liveVersion(info)!==VERSION) throw Error(tr('На роутере ','Router version ')+(liveVersion(info)||tr('другая версия','different version'))+tr(', в браузере ',', browser version ')+VERSION+tr('. Заново откройте «Пакеты группой» через меню LuCI.','. Reopen Batch packages from the LuCI menu.'));
    held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
    if(tab===5) await loadPolicy();
   }
@@ -253,30 +289,30 @@ return view.extend({
    const known=new Set(versions.map(p=>p.name+'='+p.version));
    installed=current;updates=up;catalog=null;missing=[];outdated=[];
    for(const [name,p] of installed) if(versions.length&&!held.has(name)&&!known.has(name+'='+p.version)) (up.has(name)?outdated:missing).push(name);
-   if(!versions.length&&[...current.keys()].some(n=>!held.has(n))) show('Нет данных для сравнения. Обновите списки репозиториев.','',true);
+   if(!versions.length&&[...current.keys()].some(n=>!held.has(n))) show(tr('Нет данных для сравнения. Обновите списки репозиториев.','No comparison data. Refresh repository indexes.'),'',true);
   }
   function refresh(sync){
-   task('Загрузка пакетов',async()=>{
+   task(tr('Загрузка пакетов','Loading packages'),async()=>{
     if(sync) last=await execute(['refresh']);
-    show(sync?'Списки обновлены':'Списки перечитаны',sync?last:'');
+    show(sync?tr('Списки обновлены','Indexes updated'):tr('Списки перечитаны','Lists reloaded'),sync?last:'');
     await reload();
     if(tab===3) catalog=indexed(await query('catalog'));
     draw();
    },sync);
   }
   function toggle(n){
-   task('Исключения',async()=>{
+   task(tr('Исключения','Exclusions'),async()=>{
     await execute([held.has(n)?'unhold':'hold',n]); await reload();if(tab===3) catalog=indexed(await query('catalog'));draw();
     if(held.has(n)){removeSelection(true,[n]);removeSelection(false,[n]);}
-    show(n+(held.has(n)?' добавлен в исключения':' возвращён в список')+'.');
+    show(n+(held.has(n)?tr(' добавлен в исключения',' excluded'):tr(' возвращён в список',' returned to the list'))+'.');
    });
   }
   function diagnose(){
-   task('Проверка сети',async()=>{notice.replaceChildren();
+   task(tr('Проверка сети','Network check'),async()=>{notice.replaceChildren();
     network='';networkAt='';
-    try {network=(await read('health')).trim()||'Диагностика не вернула данных';}
-    catch(err){network='Ошибка проверки сети: '+err.message;}
-    networkAt=new Date().toLocaleTimeString('ru-RU');draw();});
+    try {network=(await read('health')).trim()||tr('Диагностика не вернула данных','No diagnostic data');}
+    catch(err){network=tr('Ошибка проверки сети: ','Network check failed: ')+err.message;}
+    networkAt=new Date().toLocaleTimeString(locale);draw();});
   }
   let policy;
   async function loadPolicy(){
@@ -285,8 +321,8 @@ return view.extend({
    policy={freq,hour,keep,free,files:lines.filter(Boolean).map(s=>s.split(' '))};
   }
   function compareBackups(a,b){
-   task('Сравнение копий',async()=>{
-    if(a===b) throw Error('Выберите два разных архива.');
+   task(tr('Сравнение копий','Compare backups'),async()=>{
+    if(a===b) throw Error(tr('Выберите два разных архива.','Select two different archives.'));
     async function contents(file){
      const raw=await execute(['manifest',file]);
      const [json,paths]=raw.split('\n---FILES---\n');
@@ -303,10 +339,10 @@ return view.extend({
     const paths=[];
     for(const f of first.files) if(!second.files.has(f)) paths.push('− '+f);
     for(const f of second.files) if(!first.files.has(f)) paths.push('+ '+f);
-    return ()=>ui.showModal('Сравнение копий',[
-     block(a+' → '+b),E('h4',{},[txt('Изменения пакетов · '+changes.length)]),block(changes.sort().join('\n')||'Версии совпадают'),
-     E('h4',{},[txt('Изменения списка файлов · '+paths.length)]),block(paths.sort().join('\n')||'Списки совпадают'),
-     E('p',{},[txt('Содержимое одноимённых файлов не сравнивается.')]),bar(button('Закрыть',()=>ui.hideModal()))]);
+    return ()=>ui.showModal(tr('Сравнение копий','Compare backups'),[
+     block(a+' → '+b),E('h4',{},[txt(tr('Изменения пакетов · ','Package changes · ')+changes.length)]),block(changes.sort().join('\n')||tr('Версии совпадают','Versions match')),
+     E('h4',{},[txt(tr('Изменения списка файлов · ','Path changes · ')+paths.length)]),block(paths.sort().join('\n')||tr('Списки совпадают','File lists match')),
+     E('p',{},[txt(tr('Содержимое одноимённых файлов не сравнивается.','Contents of files with identical paths are not compared.'))]),bar(button(tr('Закрыть','Close'),()=>ui.hideModal()))]);
    });
   }
   function backupOptions(){
@@ -317,46 +353,46 @@ return view.extend({
     return el;
    }
    function save(args){
-    task('Сохранение параметров',async()=>{
-     await execute(args);await loadPolicy();draw();show('Параметры резервных копий сохранены.');
+    task(tr('Сохранение параметров','Saving preferences'),async()=>{
+     await execute(args);await loadPolicy();draw();show(tr('Параметры резервных копий сохранены.','Backup settings saved.'));
     });
    }
-   const period=picker('Периодичность',[['off','Отключено'],['daily','Каждый день'],['weekly','По воскресеньям']],freq);
-   const hours=picker('Час запуска',Array.from({length:24},(_,i)=>[i,String(i).padStart(2,'0')+':00']),hour);
-   panel.append(E('h3',{},[txt('Расписание по времени роутера')]),
-    bar(period,hours,action('Сохранить расписание',()=>save(['schedule',period.value,hours.value]))),
-    E('p',{},[txt('Задание cron использует текущее хранилище. Если диск отключён, копия пропускается. Результат виден в истории.')]));
+   const period=picker(tr('Периодичность','Frequency'),[['off',tr('Отключено','Off')],['daily',tr('Каждый день','Daily')],['weekly',tr('По воскресеньям','Sundays')]],freq);
+   const hours=picker(tr('Час запуска','Start hour'),Array.from({length:24},(_,i)=>[i,String(i).padStart(2,'0')+':00']),hour);
+   panel.append(E('h3',{},[txt(tr('Расписание по времени роутера','Schedule in router time'))]),
+    bar(period,hours,action(tr('Сохранить расписание','Save schedule'),()=>save(['schedule',period.value,hours.value]))),
+    E('p',{},[txt(tr('Задание cron использует текущее хранилище. Если диск отключён, копия пропускается. Результат виден в истории.','Cron uses the selected storage. If the drive is disconnected, the backup is skipped. Check History for results.'))]));
    if(!ready||free==='-') return;
-   panel.append(E('h3',{},[txt('Хранилище · свободно '+size(+free*1024))]));
+   panel.append(E('h3',{},[txt(tr('Хранилище · свободно ','Storage · free ')+size(+free*1024))]));
    if(storeKey!=='ram'){
-    const limit=picker('Оставлять копий',[[0,'Хранить все'],...[3,5,7,10,14,30,60,90].map(n=>[n,'Оставлять '+n])],keep);
-    panel.append(bar(limit,action('Сохранить лимит',()=>save(['retention',limit.value]))),
-     E('p',{},[txt('После успешного сохранения удаляются старые комплекты сверх лимита в этой папке, включая ручные. Архивы прежних версий остаются.')]));
+    const limit=picker(tr('Оставлять копий','Backups to keep'),[[0,tr('Хранить все','Keep all')],...[3,5,7,10,14,30,60,90].map(n=>[n,tr('Оставлять ','Keep ')+n])],keep);
+    panel.append(bar(limit,action(tr('Сохранить лимит','Save limit'),()=>save(['retention',limit.value]))),
+     E('p',{},[txt(tr('После успешного сохранения удаляются старые комплекты сверх лимита в этой папке, включая ручные. Архивы прежних версий остаются.','After a successful backup older sets over the limit are removed, including manual backups. Archives from earlier releases are retained.'))]));
    }
    if(!files.length)return;
-   const names=files.map(([name,type])=>[name,name.replace(/^config-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-(\w+)\.tar\.gz$/,'$3.$2.$1 $4:$5:$6 · $7')+(type==='legacy'?' · без SHA-256':'')]);
-   const file=picker('Архив',names,names[0][0]);
-   panel.append(E('h3',{},[txt('Архивы · '+names.length)]),bar(file,
-    action('Проверить целостность',()=>task('Проверка архива',async()=>show(file.value+' · '+await execute(['verify',file.value])))),
-    action('Скачать выбранный',()=>task('Скачивание',()=>download(file.value)))));
+   const names=files.map(([name,type])=>[name,name.replace(/^config-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-(\w+)\.tar\.gz$/,'$3.$2.$1 $4:$5:$6 · $7')+(type==='legacy'?tr(' · без SHA-256',' · no SHA-256'):'')]);
+   const file=picker(tr('Архив','Archive'),names,names[0][0]);
+   panel.append(E('h3',{},[txt(tr('Архивы · ','Archives · ')+names.length)]),bar(file,
+    action(tr('Проверить целостность','Verify integrity'),()=>task(tr('Проверка архива','Checking archive'),async()=>show(file.value+' · '+await execute(['verify',file.value])))),
+    action(tr('Скачать выбранный','Download selected'),()=>task(tr('Скачивание','Downloading'),()=>download(file.value)))));
    const pairs=names.filter((_,i)=>files[i][1]==='managed');
    if(pairs.length>1){
-    const a=picker('Исходная копия',pairs,pairs[1][0]),b=picker('Конечная копия',pairs,pairs[0][0]);
-    panel.append(E('h3',{},[txt('Сравнить пакеты и списки файлов')]),bar(a,txt('→'),b,action('Сравнить',()=>compareBackups(a.value,b.value))));
+    const a=picker(tr('Исходная копия','Earlier backup'),pairs,pairs[1][0]),b=picker(tr('Конечная копия','Later backup'),pairs,pairs[0][0]);
+    panel.append(E('h3',{},[txt(tr('Сравнить пакеты и списки файлов','Compare packages and file lists'))]),bar(a,txt('→'),b,action(tr('Сравнить','Compare'),()=>compareBackups(a.value,b.value))));
    }
   }
   async function download(name){
    const blob=await fs.exec_direct(helper,name?['archive',name]:['download'],'blob');
-   if(!blob.size) throw Error('Нет архива');
+   if(!blob.size) throw Error(tr('Нет архива','No archive'));
    const magic=new Uint8Array(await blob.slice(0,2).arrayBuffer());
-   if(magic[0]!==31||magic[1]!==139) throw Error('Получен неверный формат архива');
+   if(magic[0]!==31||magic[1]!==139) throw Error(tr('Получен неверный формат архива','Invalid archive format'));
    const url=URL.createObjectURL(blob);
    const link=document.createElement('a');
    link.href=url;link.download=name||'batchpkg-'+Date.now()+'.tar.gz';link.click();
    setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
   function snapshot(save){
-   task('Создание копии',async()=>{
+   task(tr('Создание копии','Creating backup'),async()=>{
     const saved=await execute(['snapshot']);await settings();
     if(save) await download();
     show(saved.trim()+' · '+size(stats[5]));if(tab===5) draw();
@@ -373,11 +409,11 @@ return view.extend({
     const next=current.get(key)||'—';
     const changed=next!==value;
     rows.push(E('div',{style:'display:grid;grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr));gap:.5em;overflow-wrap:anywhere;padding:.45em 0;border-bottom:1px solid #8884'},[
-     E('span',{},[txt((changed?'⚠ ':'')+key)]),E('span',{},[txt(value)]),E(changed?'strong':'span',{},[txt(next)])]));
+     E('span',{},[txt((changed?'⚠ ':'')+statusText(key))]),E('span',{},[txt(statusText(value))]),E(changed?'strong':'span',{},[txt(statusText(next))])]));
    }
-   return E('details',{open:true},[E('summary',{},[txt('Связь до и после последней операции')]),
-    E('div',{style:'display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:.5em'},['Проверка','До','После'].map(t=>E('strong',{},[txt(t)]))),
-    ...rows,E('p',{},[txt(decision||'')])]);
+   return E('details',{open:true},[E('summary',{},[txt(tr('Связь до и после последней операции','Connectivity before and after the last operation'))]),
+    E('div',{style:'display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:.5em'},[tr('Проверка','Check'),tr('До','Before'),tr('После','After')].map(t=>E('strong',{},[txt(t)]))),
+    ...rows,E('p',{},[txt(statusText(decision)||'')])]);
   }
   async function checkGuard(retry=false){
    clearTimeout(pollGuard);
@@ -391,31 +427,31 @@ return view.extend({
     connectionReport=data;
     if(phase==='idle'){
      guardLabel=null;guardBar.replaceChildren();
-     if(previous&&previous!=='idle'&&data.length) guardBar.append(E('strong',{},[txt(data.at(-1))]));
+     if(previous&&previous!=='idle'&&data.length) guardBar.append(E('strong',{},[txt(statusText(data.at(-1)))]));
      if(tab===0&&!busy&&previous!==phase) draw();
      return;
     }
-    const label=phase==='pending'?'Подтвердите доступ за '+left+' с. Без подтверждения роутер попробует восстановить настройки связи.':
-     phase==='applying'?'Защита включена. Ожидание завершения операции APK.':
-     phase==='restoring'?'Идёт восстановление настроек связи.':
-     'Таймер не работает. Проверьте доступ и сохранённую копию вручную.';
+    const label=phase==='pending'?tr('Подтвердите доступ за ','Confirm access within ')+left+tr(' с. Без подтверждения роутер попробует восстановить настройки связи.',' s. Otherwise the router will try to restore connectivity settings.'):
+     phase==='applying'?tr('Защита включена. Ожидание завершения операции APK.','Guard active. Waiting for APK to finish.'):
+     phase==='restoring'?tr('Идёт восстановление настроек связи.','Restoring connectivity settings.'):
+     tr('Таймер не работает. Проверьте доступ и сохранённую копию вручную.','Timer unavailable. Check access and the saved backup manually.');
     if(guardLabel&&previous===phase&&guardId===id&&+left>0){
      guardLabel.textContent=label;
     }else{
      guardBar.replaceChildren();
      guardLabel=E('strong',{},[txt(label)]);
      guardId=id;
-     const confirm=action('Доступ подтверждаю',()=>task('Подтверждение доступа',async()=>{
+     const confirm=action(tr('Доступ подтверждаю','Confirm access'),()=>task(tr('Подтверждение доступа','Confirming access'),async()=>{
       try {await execute(['confirm',id]);} finally {await checkGuard(true);if(tab===0)draw();}
      }),true,(phase!=='stopped'&&(phase!=='pending'||+left<=0)));
      guardBar.append(E('div',{style:'padding:1em;border:2px solid #de792e;border-radius:10px;overflow-wrap:anywhere'},[
-      guardLabel,E('p',{},[txt('Проверьте LuCI, SSH и подключение клиентов. Версии пакетов не откатываются.')]),confirm]));
+      guardLabel,E('p',{},[txt(tr('Проверьте LuCI, SSH и подключение клиентов. Версии пакетов не откатываются.','Check LuCI, SSH and connected clients. Package versions will not roll back.'))]),confirm]));
      if(previous!==phase) guardBar.scrollIntoView?.({block:'start'});
     }
    } catch(e){
     if(generation!==guardGeneration)return;
     guardLabel=null;
-    guardBar.replaceChildren(E('p',{},[txt('Не удалось проверить таймер. Переподключитесь к LuCI. '+e.message)]));
+    guardBar.replaceChildren(E('p',{},[txt(tr('Не удалось проверить таймер. Переподключитесь к LuCI. ','Unable to check the timer. Reconnect to LuCI. ')+e.message)]));
     if(!retry)return;
    }
    if(root.isConnected!==false&&generation===guardGeneration)pollGuard=setTimeout(()=>checkGuard(true),1500);
@@ -423,42 +459,42 @@ return view.extend({
   function preview(add,names,hidden=0,op=add?'add':'upgrade'){
    if(!names.length||readonly) return;
    const args=[op,...names];
-   const verb={add:'Установить',upgrade:'Обновить',del:'Удалить',fix:'Переустановить'}[op];
-   task('Проверка зависимостей',async()=>{
+   const verb={add:tr('Установить','Install'),upgrade:tr('Обновить','Upgrade'),del:tr('Удалить','Remove'),fix:tr('Переустановить','Reinstall')}[op];
+   task(tr('Проверка зависимостей','Checking dependencies'),async()=>{
     const raw=await execute(['preview',...args]);
     const plan=parsePlan(raw), chosen=new Set(names);
     const extra=plan.rows.filter(([n])=>!chosen.has(n));
     const risk=plan.rows.filter(([n])=>group(n)>=2).map(([n])=>n);
     const count=/^\( *\d+\/(\d+)\)/m.exec(raw);
-    if(!count||plan.rows.length!==Number(count[1])) throw Error('План разобран не полностью. Установка остановлена.\n'+raw);
+    if(!count||plan.rows.length!==Number(count[1])) throw Error(tr('План разобран не полностью. Установка остановлена.\n','Incomplete plan. Installation stopped.\n')+raw);
     const skipped=names.filter(n=>!plan.rows.some(r=>r[0]===n));
     let timeout=0;
     function confirm(){
-     const guardChoice=select([[0,'Без таймера'],[120,'2 минуты'],[180,'3 минуты'],[300,'5 минут'],[600,'10 минут']],timeout,v=>{timeout=+v;});
-     guardChoice.setAttribute('aria-label','Таймер восстановления');
-     ui.showModal((op==='del'||op==='fix')?verb+' · '+names[0]:'План изменений · '+plan.rows.length,[
-      cards([['Выбрано',names.length],['Зависимости',extra.length],['Загрузка',plan.download],['Изменение места',plan.space],['Свободно',size(stats[0]*1024)]]),
-      E('p',{},[txt('По плану с зависимостями · '+breakdown(plan.rows.map(r=>r[0])))]),
-      E('strong',{},[txt(hidden?'Включены скрытые фильтром пакеты: '+hidden+'.':'')]),
-      E('p',{},[txt('APK проверил зависимости. Копия настроек перед изменением: '+locationText()+'. Копия не содержит файлы пакетов.')]),
-      bar(txt('Таймер подтверждения доступа'),guardChoice),
-      E('small',{},[txt('При включённом таймере подтвердите доступ после операции, даже если APK вернул ошибку. Иначе роутер попробует восстановить прежние настройки сети, Wi-Fi, DHCP, firewall, SSH и LuCI. Пакеты останутся изменёнными. Не перезагружайте роутер и не меняйте настройки до подтверждения.')]),
-      E('strong',{},[txt(risk.length?'⚠ Возможна потеря доступа. Проверьте '+risk.join(', '):'')]),
-      E('p',{},[txt(skipped.length?'Без изменений по плану: '+skipped.join(', '):'')]),
-      table(['Пакет','Было','Будет','Категория'],plan.rows.map(([n,a,b])=>[n+(chosen.has(n)?'':' · зависимость'),a,b,badge(n)])),
-      details('Технический вывод APK',raw),
-      bar(button('Отмена',()=>ui.hideModal()),action('Создать и скачать копию',()=>{
-       ui.hideModal();task('Копирование',async()=>{await execute(['snapshot']);await download();return confirm;});
+     const guardChoice=select([[0,tr('Без таймера','No timer')],[120,tr('2 минуты','2 minutes')],[180,tr('3 минуты','3 minutes')],[300,tr('5 минут','5 minutes')],[600,tr('10 минут','10 minutes')]],timeout,v=>{timeout=+v;});
+     guardChoice.setAttribute('aria-label',tr('Таймер восстановления','Recovery timer'));
+     ui.showModal((op==='del'||op==='fix')?verb+' · '+names[0]:tr('План изменений · ','Change plan · ')+plan.rows.length,[
+      cards([[tr('Выбрано','Selected'),names.length],[tr('Зависимости','Dependencies'),extra.length],[tr('Загрузка','Download'),plan.download],[tr('Изменение места','Disk change'),plan.space],[tr('Свободно','Free'),size(stats[0]*1024)]]),
+      E('p',{},[txt(tr('По плану с зависимостями · ','Including dependencies · ')+breakdown(plan.rows.map(r=>r[0])))]),
+      E('strong',{},[txt(hidden?tr('Включены скрытые фильтром пакеты: ','Includes hidden selections: ')+hidden+'.':'')]),
+      E('p',{},[txt(tr('APK проверил зависимости. Копия настроек перед изменением: ','APK checked dependencies. Settings backup before applying: ')+locationText()+tr('. Копия не содержит файлы пакетов.','. Backup excludes package binaries.'))]),
+      bar(txt(tr('Таймер подтверждения доступа','Access confirmation timer')),guardChoice),
+      E('small',{},[txt(tr('При включённом таймере подтвердите доступ после операции, даже если APK вернул ошибку. Иначе роутер попробует восстановить прежние настройки сети, Wi-Fi, DHCP, firewall, SSH и LuCI. Пакеты останутся изменёнными. Не перезагружайте роутер и не меняйте настройки до подтверждения.','If enabled, confirm access after the operation even if APK reports an error. Otherwise the router will try to restore network, Wi-Fi, DHCP, firewall, SSH and LuCI settings. Package versions will remain changed. Do not reboot or edit settings before confirming.'))]),
+      E('strong',{},[txt(risk.length?tr('⚠ Возможна потеря доступа. Проверьте ','⚠ Access may be lost. Check ')+risk.join(', '):'')]),
+      E('p',{},[txt(skipped.length?tr('Без изменений по плану: ','Unchanged in plan: ')+skipped.join(', '):'')]),
+      table([tr('Пакет','Package'),tr('Было','Before'),tr('Будет','After'),tr('Категория','Category')],plan.rows.map(([n,a,b])=>[n+(chosen.has(n)?'':tr(' · зависимость',' · dependency')),a,b,badge(n)])),
+      details(tr('Технический вывод APK','APK log'),raw),
+      bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),action(tr('Создать и скачать копию','Back up and download'),()=>{
+       ui.hideModal();task(tr('Копирование','Backing up'),async()=>{await execute(['snapshot']);await download();return confirm;});
       }),action(verb,()=>{
        ui.hideModal();
-       task('Применение пакетов',async()=>{
-        show('Если связь прервётся, проверьте историю перед повтором.');
+       task(tr('Применение пакетов','Applying changes'),async()=>{
+        show(tr('Если связь прервётся, проверьте историю перед повтором.','If disconnected, check History before retrying.'));
         try {
          last=await execute(timeout?['apply','guarded',String(timeout),...args]:['apply',...args]);
          removeSelection(add,names);
          const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
-         network=checks.find(l=>l.startsWith('После:'))||'';networkAt=network?new Date().toLocaleTimeString('ru-RU'):'';
-         show(['APK завершил операцию. Изменений по плану: '+plan.rows.length,...checks].join('\n'),last);
+         network=checks.find(l=>l.startsWith('После:'))||'';networkAt=network?new Date().toLocaleTimeString(locale):'';
+         show([tr('APK завершил операцию. Изменений по плану: ','APK finished. Planned changes: ')+plan.rows.length,...checks].join('\n'),last);
         } finally {
          tab=op==='del'||op==='fix'?2:1;
          await checkGuard(!!timeout);
@@ -472,57 +508,57 @@ return view.extend({
    },true);
   }
   const categoryHelp=[
-    'Обычные — переводы и прочие компоненты, для которых не определена особая роль. Риск всё равно зависит от их зависимостей.',
-    'Интерфейс — части веб-панели. Обновление может временно нарушить отображение страниц или управление настройками.',
-    'Сеть — службы подключения, маршрутизации, беспроводного доступа и удалённого управления. Возможен обрыв связи.',
-    'Критические — основа системы, драйверы и ключевые библиотеки. Выбираются вручную, замена ядра заблокирована.'
+    tr('Обычные — переводы и прочие компоненты, для которых не определена особая роль. Риск всё равно зависит от их зависимостей.','Regular — translations and unclassified components. Dependencies may still pose risks.'),
+    tr('Интерфейс — части веб-панели. Обновление может временно нарушить отображение страниц или управление настройками.','Interface — web panel components. Updating may interrupt browser access.'),
+    tr('Сеть — службы подключения, маршрутизации, беспроводного доступа и удалённого управления. Возможен обрыв связи.','Network — connectivity, routing, wireless and remote administration. Connections may drop.'),
+    tr('Критические — основа системы, драйверы и ключевые библиотеки. Выбираются вручную, замена ядра заблокирована.','Critical — core system, drivers and key libraries. Select manually. Kernel replacement is blocked.')
    ];
   function packageInfo(n){
-   task('Сведения о пакете',async()=>{
+   task(tr('Сведения о пакете','Package details'),async()=>{
     const current=installed.get(n);
     const meta=async key=>fs.exec_direct(helper,[key,n],'json');
     const local=current?await meta('localmeta'):null;
     const pkg=local?.packages?.find(p=>p.name===n&&p.version===current.version);
-    if(current&&!pkg) throw Error('Установленная версия изменилась. Перечитайте списки.');
+    if(current&&!pkg) throw Error(tr('Установленная версия изменилась. Перечитайте списки.','Installed version changed. Reload the lists.'));
     let repos=[], problem='';
     if(!held.has(n)){
      try {repos=(await meta('repometa')).filter(p=>p.name===n);}
-     catch(err){problem='Не удалось получить сведения из индексов. Обновите списки.';}
+     catch(err){problem=tr('Не удалось получить сведения из индексов. Обновите списки.','Could not read the indexes. Refresh the lists.');}
     }
     const parts=[];
     const field=(label,value)=>parts.push(E('div',{style:'margin:.55em 0'},[
      E('strong',{style:'display:block;opacity:.8'},[txt(label)]),txt(value)]));
-    const list=value=>Array.isArray(value)?value.join(', ')||'Нет':value||'Нет данных';
+    const list=value=>Array.isArray(value)?value.join(', ')||tr('Нет','None'):value||tr('Нет данных','No data');
     const g=group(n);
-    field('Описание',pkg?.description||repos[0]?.description||catalog?.get(n)?.description||'Нет описания');
+    field(tr('Описание','Description'),pkg?.description||repos[0]?.description||catalog?.get(n)?.description||tr('Нет описания','No description'));
     parts.push(badge(n));
-    field('Почему эта категория',reason(n)+(g?categoryHelp[g]:''));
-    field('Установлено',pkg?.version||'Нет');
+    field(tr('Почему эта категория','Why this category'),reason(n)+(g?categoryHelp[g]:''));
+    field(tr('Установлено','Installed'),pkg?.version||tr('Нет','None'));
     if(pkg){
-     field('На диске',size(pkg['installed-size']));
-     field('Зависимости установленной версии',list(pkg.depends));
-     field('От этого пакета зависят',list(pkg['reverse-depends']));
+     field(tr('На диске','On disk'),size(pkg['installed-size']));
+     field(tr('Зависимости установленной версии','Installed dependencies'),list(pkg.depends));
+     field(tr('От этого пакета зависят','Required by'),list(pkg['reverse-depends']));
     }
-    if(!repos.length) field('В репозиториях',held.has(n)?'Проверка отключена в исключениях':problem||'Нет совпадения в текущих индексах');
+    if(!repos.length) field(tr('В репозиториях','Repositories'),held.has(n)?tr('Проверка отключена в исключениях','Skipped due to exclusion'):problem||tr('Нет совпадения в текущих индексах','No match in current indexes'));
     for(const p of repos){
      parts.push(E('hr'));
-     field('Доступно',p.version);
-     field('Репозитории этой версии',list(p.repositories?.filter(r=>!r.endsWith('/installed'))));
-     field('Загрузка',size(p['file-size']));
-     field('Размер после установки',size(p['installed-size']));
-     field('Зависимости этой версии',list(p.depends));
+     field(tr('Доступно','Available'),p.version);
+     field(tr('Репозитории этой версии','Repositories for this version'),list(p.repositories?.filter(r=>!r.endsWith('/installed'))));
+     field(tr('Загрузка','Download'),size(p['file-size']));
+     field(tr('Размер после установки','Installed size'),size(p['installed-size']));
+     field(tr('Зависимости этой версии','Dependencies for this version'),list(p.depends));
     }
-    const controls=bar(button('Закрыть',()=>ui.hideModal()));
+    const controls=bar(button(tr('Закрыть','Close'),()=>ui.hideModal()));
     if(pkg&&!readonly&&!held.has(n)){
-     if(local.protected!==false) field('Действия','Удаление и переустановка защищённого пакета заблокированы.');
+     if(local.protected!==false) field(tr('Действия','Actions'),tr('Удаление и переустановка защищённого пакета заблокированы.','This protected package cannot be removed or reinstalled.'));
      else {
       const start=op=>{ui.hideModal();preview(false,[n],0,op);};
-      if(repos.some(p=>p.version===pkg.version)) controls.append(action('План переустановки',()=>start('fix')));
-      else field('Переустановка','Установленная версия не подтверждена в индексах.');
-      controls.append(action('План удаления',()=>start('del')));
+      if(repos.some(p=>p.version===pkg.version)) controls.append(action(tr('План переустановки','Preview reinstall'),()=>start('fix')));
+      else field(tr('Переустановка','Reinstall'),tr('Установленная версия не подтверждена в индексах.','Installed version missing from the indexes.'));
+      controls.append(action(tr('План удаления','Preview removal'),()=>start('del')));
      }
     }
-    return ()=>ui.showModal('Пакет · '+n,[E('div',{style:'max-height:55vh;overflow:auto;overflow-wrap:anywhere'},parts),controls]);
+    return ()=>ui.showModal(tr('Пакет · ','Package · ')+n,[E('div',{style:'max-height:55vh;overflow:auto;overflow-wrap:anywhere'},parts),controls]);
    });
   }
   function overview(){
@@ -533,16 +569,16 @@ return view.extend({
     if(p['file-size']==null||!Number.isFinite(+p['file-size'])) unknown++;
     else bytes+=Number(p['file-size']);
    }
-   const stamp=(v,empty)=>+v>0?new Date(+v*1000).toLocaleString('ru-RU'):empty;
+   const stamp=(v,empty)=>+v>0?new Date(+v*1000).toLocaleString(locale):empty;
    const healthy=/LAN активна: да/.test(network)&&/маршрут IPv4: да/.test(network)&&/DNS openwrt.org: да/.test(network);
-   const net=!network?'Не проверена':healthy?'LAN, IPv4 и DNS в норме':'Требует проверки';
+   const net=!network?tr('Не проверена','Not checked'):healthy?tr('LAN, IPv4 и DNS в норме','LAN, IPv4 and DNS OK'):tr('Требует проверки','Check connectivity');
    return E('div',{},[
-    E('h3',{},[txt('Обновления по категориям')]),
+    E('h3',{},[txt(tr('Обновления по категориям','Updates by category'))]),
     cards(groups.map((g,i)=>[g,totals[i],()=>open(1,i),colors[i]])),
-    cards([['Загрузка без зависимостей',unknown===updates.size&&unknown?'Нет данных':size(bytes)+(unknown?' + ещё '+unknown+' без размера':''),()=>open(1)],
-     ['Индексы обновлены',stamp(stats[7],'Нет данных')],
-     ['Последняя копия',ready?stamp(stats[6],+stats[5]?'Дата неизвестна':'Нет копии'):'Диск недоступен',()=>open(5)],
-     ['Сеть'+(networkAt?' · '+networkAt:''),net,diagnose]])
+    cards([[tr('Загрузка без зависимостей','Download excluding dependencies'),unknown===updates.size&&unknown?tr('Нет данных','No data'):size(bytes)+(unknown?tr(' + ещё ',' + ')+unknown+tr(' без размера',' of unknown size'):''),()=>open(1)],
+     [tr('Индексы обновлены','Indexes updated'),stamp(stats[7],tr('Нет данных','No data'))],
+     [tr('Последняя копия','Latest backup'),ready?stamp(stats[6],+stats[5]?tr('Дата неизвестна','Date unknown'):tr('Нет копии','No backup')):tr('Диск недоступен','Drive unavailable'),()=>open(5)],
+     [tr('Сеть','Network')+(networkAt?' · '+networkAt:''),net,diagnose]])
    ]);
   }
   function categoryHint(){
@@ -558,7 +594,7 @@ return view.extend({
    mark.append(shape('circle',{cx:12,cy:12,r:10,fill:'none',stroke:'currentColor','stroke-width':1.7}),
     shape('circle',{cx:12,cy:7.6,r:1.35,fill:'currentColor'}),
     shape('path',{d:'M12 11v6',fill:'none',stroke:'currentColor','stroke-width':2.2,'stroke-linecap':'round'}));
-   const icon=E('button',{type:'button','aria-label':'Описание категорий','aria-describedby':'batchpkg-tip',
+   const icon=E('button',{type:'button','aria-label':tr('Описание категорий','Category descriptions'),'aria-describedby':'batchpkg-tip',
     style:'all:unset;display:inline-grid!important;place-items:center;cursor:help;box-sizing:border-box!important;width:32px!important;height:32px!important;min-width:32px!important;min-height:32px!important;padding:0!important;border:none!important;background:transparent!important;outline:revert;color:inherit'},[mark]);
    const wrapper=E('span',{style:'position:relative;display:inline-flex;flex:0 0 32px;align-items:center'},[icon,tip]);
    function visible(on){
@@ -578,12 +614,12 @@ return view.extend({
   function suggest(){
    const names=missing.slice();
    const chosen=new Set();
-   const submit=action('Добавить в исключения',()=>{
+   const submit=action(tr('Добавить в исключения','Add to exclusions'),()=>{
     if(!chosen.size) return;
     ui.hideModal();
-    task('Исключения',async()=>{
+    task(tr('Исключения','Exclusions'),async()=>{
      await execute(['suggest',...chosen]);removeSelection(false,chosen);removeSelection(true,chosen);
-     await reload();draw();show('Добавлено в исключения: '+chosen.size+'. Вернуть пакеты можно на вкладке «Исключения».');
+     await reload();draw();show(tr('Добавлено в исключения: ','Added to exclusions: ')+chosen.size+tr('. Вернуть пакеты можно на вкладке «Исключения».','. Restore them from Exclusions.'));
     });
    },true,true);
    const boxes=names.map(n=>{
@@ -591,28 +627,28 @@ return view.extend({
     cb.onchange=()=>{if(cb.checked) chosen.add(n);else chosen.delete(n);submit.disabled=!chosen.size;};
     return cb;
    });
-   ui.showModal('Пакеты без совпадений',[
-    E('p',{},[txt('В индексах нет установленной версии, APK не предлагает обновления. Причиной может быть сторонняя сборка или неполный индекс. Выбранные пакеты перестанут проверяться, даже если вновь появятся в репозитории. Установленные файлы сохранятся.')]),
-    button('Выбрать все',()=>boxes.forEach(cb=>{cb.checked=true;cb.onchange();})),
-    table(['Выбор','Пакет','Версия'],names.map((n,i)=>[boxes[i],n,installed.get(n).version])),
-    bar(button('Отмена',()=>ui.hideModal()),submit)
+   ui.showModal(tr('Пакеты без совпадений','Unmatched packages'),[
+    E('p',{},[txt(tr('В индексах нет установленной версии, APK не предлагает обновления. Причиной может быть сторонняя сборка или неполный индекс. Выбранные пакеты перестанут проверяться, даже если вновь появятся в репозитории. Установленные файлы сохранятся.','The installed version is missing from indexes and APK offers no update. This may indicate third-party builds or incomplete indexes. Excluded packages will be skipped even if they return. Installed files are kept.'))]),
+    button(tr('Выбрать все','Select all'),()=>boxes.forEach(cb=>{cb.checked=true;cb.onchange();})),
+    table([tr('Выбор','Select'),tr('Пакет','Package'),tr('Версия','Version')],names.map((n,i)=>[boxes[i],n,installed.get(n).version])),
+    bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),submit)
    ]);
   }
   function offer(){
    if(!missing.length||readonly) return;
-   panel.append(bar(txt('Без совпадений и обновлений: '+missing.length+'.'),button('Выбрать для исключения',suggest)));
+   panel.append(bar(txt(tr('Без совпадений и обновлений: ','No match or upgrade: ')+missing.length+'.'),button(tr('Выбрать для исключения','Choose exclusions'),suggest)));
   }
   function storagePicker(){
-   const choices=[['ram','Оперативная память · /tmp'],...drives];
-   if(!choices.some(([key])=>key===storeKey)) choices.push([storeKey,'Сохранённый диск недоступен']);
+   const choices=[['ram',tr('Оперативная память · /tmp','RAM · /tmp')],...drives];
+   if(!choices.some(([key])=>key===storeKey)) choices.push([storeKey,tr('Сохранённый диск недоступен','Saved drive unavailable')]);
    const picker=select(choices,storeKey,()=>{});
    picker.disabled=readonly;
-   panel.append(E('h3',{},[txt('Хранилище резервных копий')]),
-    bar(picker,action('Сохранить место',()=>task('Выбор хранилища',async()=>{
-     await execute(['destination',picker.value]);await settings();draw();show('Место сохранения: '+locationText());
-    }),true),button('Обновить диски',()=>open(tab))),
-    E('p',{},[txt('Для ручных и автоматических копий: '+locationText())]),
-    E('p',{},[txt('Подключите доверенный диск с записью в /mnt или /media. Для архивов нужна закрытая папка владельца root. При отключении диска установка остановится.')]));
+   panel.append(E('h3',{},[txt(tr('Хранилище резервных копий','Backup storage'))]),
+    bar(picker,action(tr('Сохранить место','Save location'),()=>task(tr('Выбор хранилища','Choosing storage'),async()=>{
+     await execute(['destination',picker.value]);await settings();draw();show(tr('Место сохранения: ','Saved location: ')+locationText());
+    }),true),button(tr('Обновить диски','Refresh drives'),()=>open(tab))),
+    E('p',{},[txt(tr('Для ручных и автоматических копий: ','Manual and automatic backups: ')+locationText())]),
+    E('p',{},[txt(tr('Подключите доверенный диск с записью в /mnt или /media. Для архивов нужна закрытая папка владельца root. При отключении диска установка остановится.','Connect a trusted writable drive under /mnt or /media with a private root directory. Installation stops if it is disconnected.'))]));
   }
   let reflow=null;
   function packages(category){
@@ -628,7 +664,7 @@ return view.extend({
     if(!list&&!readonly) persistent=writeSelection(add,[...selected].map(n=>[n,fingerprint(add,n)]));
    }
    if(stale) save();
-   const search=E('input',{type:'search',placeholder:'Имя, список имён или описание','aria-label':'Поиск пакетов'});
+   const search=E('input',{type:'search',placeholder:tr('Имя, список имён или описание','Name, list of names or description'),'aria-label':tr('Поиск пакетов','Search packages')});
    search.onpaste=e=>{
     const v=e.clipboardData?.getData('text');
     if(v&&/[\r\n]/.test(v)){
@@ -637,10 +673,10 @@ return view.extend({
      find();
     }
    };
-   const info=E('strong'), grid=E('div'), head=E('input',{type:'checkbox','aria-label':'Выбрать найденные без критических'});
+   const info=E('strong'), grid=E('div'), head=E('input',{type:'checkbox','aria-label':tr('Выбрать найденные без критических','Select matches except critical packages')});
    let page=0, filtered=[],key=0,asc=true;
-   const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],category,v=>{category=+v;find();});
-   const per=select([25,50,100,0].map(v=>[v,v||'Все строки']),pageSize,v=>{pageSize=+v;page=0;renderPage();});
+   const filter=select([[-1,tr('Все категории','All categories')],...groups.map((g,i)=>[i,g])],category,v=>{category=+v;find();});
+   const per=select([25,50,100,0].map(v=>[v,v||tr('Все строки','All rows')]),pageSize,v=>{pageSize=+v;page=0;renderPage();});
    const top=E('div',{style:'scroll-margin-top:85px'}), bottom=E('div'), filters=E('div'), actions=E('div'), sortBox=E('div');
    function turn(delta){
     page=Math.max(0,Math.min(pageCount()-1,page+delta));renderPage();
@@ -648,39 +684,39 @@ return view.extend({
    }
    function pager(status){
     const prev=button('←',()=>turn(-1)), next=button('→',()=>turn(1));
-    prev.setAttribute('aria-label','Предыдущая страница');next.setAttribute('aria-label','Следующая страница');
+    prev.setAttribute('aria-label',tr('Предыдущая страница','Previous page'));next.setAttribute('aria-label',tr('Следующая страница','Next page'));
     prev.disabled=page===0;next.disabled=page+1>=pageCount();
     return compact.matches?E('div',{class:'bp53-pages'},[prev,status,next]):bar(prev,status,next);
    }
    const hiddenCount=()=>selected.size-filtered.reduce((sum,n)=>sum+Number(selected.has(n)),0);
-   const review=action('Проверить выбранные',()=>preview(add,[...selected],hiddenCount()),true);
-   const selectedOnly=button('Только выбранные',()=>{
+   const review=action(tr('Проверить выбранные','Review selected'),()=>preview(add,[...selected],hiddenCount()),true);
+   const selectedOnly=button(tr('Только выбранные','Selected only'),()=>{
     only=!only;
     if(only){search.value='';filter.value='-1';category=-1;}
     find();
    });
    const eligible=n=>!held.has(n)&&group(n)<3&&n!=='kernel';
    const allowed=all.filter(eligible);
-   const every=action('Обновить все ('+allowed.length+')',()=>preview(false,allowed));
+   const every=action(tr('Обновить все (','Upgrade all (')+allowed.length+')',()=>preview(false,allowed));
    const bytes=n=>source.get(n)?.[list?'installed-size':'file-size'];
    const available=n=>(add?catalog:updates).get(n);
    const value=n=>[n,group(n),installed.get(n)?.version||'',available(n)?.version||'',bytes(n)??-1][key];
-   const collator=new Intl.Collator('ru',{numeric:true});
+   const collator=new Intl.Collator(locale,{numeric:true});
    const pageCount=()=>pageSize?Math.max(1,Math.ceil(filtered.length/pageSize)):1;
    function count(){
-    info.textContent='Найдено '+filtered.length+' из '+all.length+(list?'':' · Выбрано '+selected.size)+' · Стр. '+(page+1)+'/'+pageCount();
+    info.textContent=tr('Найдено ','Found ')+filtered.length+tr(' из ',' of ')+all.length+(list?'':tr(' · Выбрано ',' · Selected ')+selected.size)+tr(' · Стр. ',' · Page ')+(page+1)+'/'+pageCount();
     review.disabled=readonly||!selected.size;
     if(!list){
      selectedOnly.disabled=!only&&!selected.size;
-     selectedOnly.textContent=only?'Показать все':'Только выбранные';
+     selectedOnly.textContent=only?tr('Показать все','Show all'):tr('Только выбранные','Selected only');
      selectedOnly.setAttribute('aria-pressed',String(only));
      const names=[...selected];
      let total=0,unknown=0;
      for(const n of names){const b=bytes(n);if(b==null||!Number.isFinite(+b)) unknown++;else total+=Number(b);}
-     const caption=selected.size?'Выбрано '+selected.size+' · Скрыто фильтром '+hiddenCount()+' · Загрузка без зависимостей ≈ '+size(total)+(unknown?' + нет размера для '+unknown:''):'';
+     const caption=selected.size?tr('Выбрано ','Selected ')+selected.size+tr(' · Скрыто фильтром ',' · Hidden by filter ')+hiddenCount()+tr(' · Загрузка без зависимостей ≈ ',' · Download excluding dependencies ≈ ')+size(total)+(unknown?tr(' + нет размера для ',' + unknown size for ')+unknown:''):'';
      const lines=[];
      if(caption) lines.push(E('strong',{},[txt(caption)]),E('div',{},[txt(breakdown(names))]));
-     if(!persistent) lines.push(txt('Хранилище браузера недоступно. Выбор сохранится до перезагрузки страницы.'));
+     if(!persistent) lines.push(txt(tr('Хранилище браузера недоступно. Выбор сохранится до перезагрузки страницы.','Browser storage unavailable. Selection lasts until reload.')));
      summary.replaceChildren(...lines);
     }
     every.disabled=readonly||only||!allowed.length||category!==-1||!!search.value.trim();
@@ -724,28 +760,28 @@ return view.extend({
     count();
     top.replaceChildren(pager(info));
     bottom.replaceChildren();
-    if(compact.matches&&pageCount()>1) bottom.append(pager(E('strong',{},[txt('Страница '+(page+1)+' из '+pageCount())])));
+    if(compact.matches&&pageCount()>1) bottom.append(pager(E('strong',{},[txt(tr('Страница ','Page ')+(page+1)+tr(' из ',' of ')+pageCount())])));
     const columns=add?[0,1,3,4]:[0,1,2,3,4];
-    const labels=['Пакет','Категория','Установлено','Доступно',list?'На диске':'Загрузка'];
+    const labels=[tr('Пакет','Package'),tr('Категория','Category'),tr('Установлено','Installed'),tr('Доступно','Available'),list?tr('На диске','On disk'):tr('Загрузка','Download')];
     sortBox.replaceChildren();
     if(compact.matches){
-     const order=select(columns.map(i=>[i,'По полю «'+labels[i]+'»']),key,v=>{key=+v;asc=true;find();});
-     order.setAttribute('aria-label','Сортировка пакетов');
+     const order=select(columns.map(i=>[i,tr('По полю «','Sort by «')+labels[i]+'»']),key,v=>{key=+v;asc=true;find();});
+     order.setAttribute('aria-label',tr('Сортировка пакетов','Sort packages'));
      const dir=button(asc?'↑':'↓',()=>{asc=!asc;find();});
-     dir.setAttribute('aria-label',asc?'По возрастанию. Изменить порядок':'По убыванию. Изменить порядок');
+     dir.setAttribute('aria-label',asc?tr('По возрастанию. Изменить порядок','Ascending. Reverse order'):tr('По убыванию. Изменить порядок','Descending. Reverse order'));
      sortBox.append(E('div',{class:'bp53-controls bp53-order'},[order,dir]));
-     if(!list) sortBox.append(E('label',{class:'bp53-master'},[head,txt('Выбрать найденные без критических')]));
+     if(!list) sortBox.append(E('label',{class:'bp53-master'},[head,txt(tr('Выбрать найденные без критических','Select matches except critical packages'))]));
     }
     const headers=columns.map(i=>button(labels[i]+(i===key?(asc?' ↑':' ↓'):''),()=>{
      asc=key===i?!asc:true;key=i;find();
     }));
     if(!list) headers.unshift(head);
-    headers.push('Исключения');
+    headers.push(tr('Исключения','Exclusions'));
     const pageRows=pageSize?filtered.slice(page*pageSize,(page+1)*pageSize):filtered;
     const rows=pageRows.map(n=>{
      const title=E('span',{title:source.get(n)?.description||''},[txt(n)]);
-     const more=button('Подробнее',()=>packageInfo(n));
-     more.setAttribute('aria-label','Подробнее · '+n);
+     const more=button(tr('Подробнее','Details'),()=>packageInfo(n));
+     more.setAttribute('aria-label',tr('Подробнее · ','Details · ')+n);
      const cells=[compact.matches?title:E('div',{style:'display:flex;align-items:center;gap:.6em;flex-wrap:wrap'},[title,more]),badge(n),installed.get(n)?.version||'—',[...(available(n)?.versions||[])].join(', ')||'—',size(bytes(n))];
      const row=columns.map(i=>cells[i]);
      if(!list){
@@ -755,20 +791,20 @@ return view.extend({
       cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);save();if(only) find();else count();};
       row.unshift(cb);
      }
-     row.push(action(held.has(n)?'Вернуть':'Исключить',()=>toggle(n)));
+     row.push(action(held.has(n)?tr('Вернуть','Restore'):tr('Исключить','Exclude'),()=>toggle(n)));
      if(compact.matches) return mobileCard(title,list?null:row[0],cells[1],
       columns.filter(i=>i>=2).map(i=>[labels[i],cells[i]]),E('div',{style:'display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end'},[more,row[row.length-1]]));
      return row;
     });
-    grid.replaceChildren(rows.length?(compact.matches?E('div',{class:'bp53-list'},rows):table(headers,rows)):E('p',{},[txt('В этом списке ничего нет. Проверьте фильтр и индексы.')]));
+    grid.replaceChildren(rows.length?(compact.matches?E('div',{class:'bp53-list'},rows):table(headers,rows)):E('p',{},[txt(tr('В этом списке ничего нет. Проверьте фильтр и индексы.','Nothing here. Check filters and indexes.'))]));
    }
    search.oninput=find;
-   filter.setAttribute('aria-label','Категория');
-   per.setAttribute('aria-label','Строк на странице');
-   const help='Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.';
-   const guidance=(add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.');
+   filter.setAttribute('aria-label',tr('Категория','Category'));
+   per.setAttribute('aria-label',tr('Строк на странице','Rows per page'));
+   const help=tr('Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.','Separate names by spaces, commas or newlines. Use =name for an exact match and double quotes for a phrase.');
+   const guidance=(add?tr('Для общего выбора в каталоге задайте фильтр. ','Filter the catalog before bulk selection. '):'')+tr('Галочка действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.','The checkbox covers all filtered pages. Select critical packages manually. Exclusions and the kernel are skipped. Selection is saved in this browser.')+(add?'':tr(' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.',' Upgrade all includes network and interface packages except exclusions.'));
    panel.append(filters);
-   if(stale) panel.append(E('p',{},[txt('Сняты отметки для пакетов с изменившейся версией или доступностью: '+stale)]));
+   if(stale) panel.append(E('p',{},[txt(tr('Сняты отметки для пакетов с изменившейся версией или доступностью: ','Deselected due to version or availability changes: ')+stale)]));
    if(tab===1) offer();
    panel.append(actions,summary,sortBox,top,grid,bottom);
    reflow=()=>{
@@ -777,11 +813,11 @@ return view.extend({
     if(compact.matches){
      filters.append(E('div',{class:'bp53-controls bp53-filters'},[
       E('div',{class:'bp53-wide'},[search]),filter,categoryHint(),per]));
-     filters.append(E('details',{},[E('summary',{},[txt('Как искать и выбирать')]),E('p',{},[txt(help+(list?'':' '+guidance))])]));
+     filters.append(E('details',{},[E('summary',{},[txt(tr('Как искать и выбирать','Search and selection tips'))]),E('p',{},[txt(help+(list?'':' '+guidance))])]));
     }else filters.append(bar(search,filter,categoryHint(),per),E('small',{},[txt(help)]));
     if(!list){
-     const clear=action('Очистить выбор',()=>{selected.clear();only=false;changed();});
-     const ordinary=action('Выбрать обычные',()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);});
+     const clear=action(tr('Очистить выбор','Clear selection'),()=>{selected.clear();only=false;changed();});
+     const ordinary=action(tr('Выбрать обычные','Select regular'),()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);});
      if(compact.matches){
       const controls=E('div',{class:'bp53-controls'},[selectedOnly,clear]);
       if(!add) controls.append(ordinary,every);
@@ -806,10 +842,10 @@ return view.extend({
   }
   function monitorControls(){
    const {period,hour,enabled,curl,lastScan}=monitoring;
-   const interval=select([['off','Отключено'],['6','Каждые 6 часов'],['12','Каждые 12 часов'],['daily','Ежедневно'],['weekly','По воскресеньям']],period,updateHour);
+   const interval=select([['off',tr('Отключено','Off')],['6',tr('Каждые 6 часов','Every 6 hours')],['12',tr('Каждые 12 часов','Every 12 hours')],['daily',tr('Ежедневно','Daily')],['weekly',tr('По воскресеньям','Sundays')]],period,updateHour);
    const hours=select(Array.from({length:24},(_,i)=>[i,String(i).padStart(2,'0')+':17']),hour,()=>{});
-   interval.setAttribute('aria-label','Период проверки APK');
-   hours.setAttribute('aria-label','Время проверки APK');
+   interval.setAttribute('aria-label',tr('Период проверки APK','APK check frequency'));
+   hours.setAttribute('aria-label',tr('Время проверки APK','APK check time'));
    interval.disabled=readonly;
    function updateHour(){hours.disabled=readonly||!['daily','weekly'].includes(interval.value);}
    updateHour();
@@ -824,81 +860,92 @@ return view.extend({
      }
     },args[0]==='monitor');
    }
-   panel.append(E('h3',{},[txt('Проверка обновлений APK')]),
-    E('p',{},[txt('Проверка обновляет индексы с учётом исключений. Пакеты не устанавливаются. Время роутера, запуск на 17-й минуте часа. Интервалы отсчитываются от 00:17.')]),
-    bar(interval,hours,action('Сохранить проверку',()=>run(['autoscan',interval.value,hours.value],'Расписание проверки сохранено')),
-     action('Проверить пакеты сейчас',()=>run(['monitor','now'],'Проверка пакетов'),true)),
-    E('p',{},[txt(lastScan||'Проверка по расписанию ещё не выполнялась.')]),
-    E('h3',{},[txt('Telegram · '+(enabled?'уведомления включены':'уведомления отключены'))]),
-    E('p',{},[txt('Проверки по расписанию и «Проверить пакеты сейчас» отправляют число обновлений, до 15 имён и доступные версии. Повторы пропускаются до перезагрузки. «Обновить списки» сообщений не отправляет.')]));
-   if(!curl) panel.append(E('p',{},[txt('Для Telegram установите пакет curl во вкладке «Доступные».')]));
+   panel.append(E('h3',{},[txt(tr('Проверка обновлений APK','APK update checks'))]),
+    E('p',{},[txt(tr('Проверка обновляет индексы с учётом исключений. Пакеты не устанавливаются. Время роутера, запуск на 17-й минуте часа. Интервалы отсчитываются от 00:17.','Refresh indexes and check for updates respecting exclusions. No installation. Checks run at 17 minutes past the hour in router time. Intervals start at 00:17.'))]),
+    bar(interval,hours,action(tr('Сохранить проверку','Save check schedule'),()=>run(['autoscan',interval.value,hours.value],tr('Расписание проверки сохранено','Check schedule saved'))),
+     action(tr('Проверить пакеты сейчас','Check packages now'),()=>run(['monitor','now'],tr('Проверка пакетов','Checking packages')),true)),
+    E('p',{},[txt(statusText(lastScan)||tr('Проверка по расписанию ещё не выполнялась.','No scheduled check yet.'))]),
+    E('h3',{},[txt('Telegram · '+(enabled?tr('уведомления включены','notifications on'):tr('уведомления отключены','notifications off')))]),
+    E('p',{},[txt(tr('Проверки по расписанию и «Проверить пакеты сейчас» отправляют число обновлений, до 15 имён и доступные версии. Повторы пропускаются до перезагрузки. «Обновить списки» сообщений не отправляет.','Scheduled and manual checks send a count and up to 15 package names and versions. Repeats are skipped until reboot. Refreshing indexes sends no message.'))]));
+   if(!curl) panel.append(E('p',{},[txt(tr('Для Telegram установите пакет curl во вкладке «Доступные».','Install curl from Available to use Telegram.'))]));
    if(readonly)return;
    if(curl){
-    const token=E('input',{type:'password','aria-label':'Токен бота',placeholder:'Токен бота',autocomplete:'new-password',style:'max-width:100%;font-size:16px'});
-    const chat=E('input',{type:'text','aria-label':'ID чата',placeholder:'Числовой ID чата',autocomplete:'off',style:'max-width:100%;font-size:16px'});
-    const save=action('Сохранить и включить Telegram',()=>task('Настройка Telegram',async()=>{
+    const token=E('input',{type:'password','aria-label':tr('Токен бота','Bot token'),placeholder:tr('Токен бота','Bot token'),autocomplete:'new-password',style:'max-width:100%;font-size:16px'});
+    const chat=E('input',{type:'text','aria-label':tr('ID чата','Chat ID'),placeholder:tr('Числовой ID чата','Numeric chat ID'),autocomplete:'off',style:'max-width:100%;font-size:16px'});
+    const save=action(tr('Сохранить и включить Telegram','Save and enable Telegram'),()=>task(tr('Настройка Telegram','Telegram setup'),async()=>{
      const key=token.value.trim(), id=chat.value.trim();
-     if(!/^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$/.test(key)||!/^-?[1-9][0-9]{0,19}$/.test(id))throw Error('Проверьте токен и числовой ID чата.');
+     if(!/^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$/.test(key)||!/^-?[1-9][0-9]{0,19}$/.test(id))throw Error(tr('Проверьте токен и числовой ID чата.','Check the token and numeric chat ID.'));
      token.value='';
      const path='/tmp/luci-batchpkg/telegram.input';
      try {
       await fs.write(path,key+'\n'+id+'\n',384);
       await execute(['botstore']);
      } finally {await fs.write(path,'',384).catch(()=>{});}
-     await loadMonitoring();draw();show('Telegram включён. Для проверки отправьте тестовое сообщение.');
+     await loadMonitoring();draw();show(tr('Telegram включён. Для проверки отправьте тестовое сообщение.','Telegram enabled. Send a test message.'));
     }));
-    panel.append(E('details',{},[E('summary',{},[txt(enabled?'Заменить токен и чат':'Настроить Telegram')]),
-     E('p',{},[txt('Создайте бота через @BotFather и напишите ему /start. Используйте HTTPS для LuCI. Токен хранится на роутере и может попасть в резервные копии.')]),
+    panel.append(E('details',{},[E('summary',{},[txt(enabled?tr('Заменить токен и чат','Replace token and chat'):tr('Настроить Telegram','Set up Telegram'))]),
+     E('p',{},[txt(tr('Создайте бота через @BotFather и напишите ему /start. Используйте HTTPS для LuCI. Токен хранится на роутере и может попасть в резервные копии.','Create a bot via @BotFather and send it /start. Use HTTPS for LuCI. The token is stored on the router and may be included in backups.'))]),
      bar(token,chat,save)]));
    }
-   if(enabled) panel.append(bar(action('Отправить тест',()=>run(['bottest'],'Проверка Telegram'),false,!curl),
-    action('Отключить и удалить токен',()=>ui.showModal('Удалить настройки Telegram?',[
-     E('p',{},[txt('Расписание проверок сохранится. Для повторного включения понадобятся токен и ID чата.')]),
-     bar(button('Отмена',()=>ui.hideModal()),action('Удалить токен',()=>{ui.hideModal();run(['botclear'],'Telegram отключён');}))]))));
+   if(enabled) panel.append(bar(action(tr('Отправить тест','Send test'),()=>run(['bottest'],tr('Проверка Telegram','Testing Telegram')),false,!curl),
+    action(tr('Отключить и удалить токен','Disable and remove token'),()=>ui.showModal(tr('Удалить настройки Telegram?','Remove Telegram settings?'),[
+     E('p',{},[txt(tr('Расписание проверок сохранится. Для повторного включения понадобятся токен и ID чата.','The check schedule is retained. A token and chat ID are needed to enable notifications again.'))]),
+     bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),action(tr('Удалить токен','Remove token'),()=>{ui.hideModal();run(['botclear'],tr('Telegram отключён','Telegram disabled'));}))]))));
+  }
+  function about(){
+   const repo='https://github.com/Yrasoff/luci-app-batchpkg';
+   const link=(name,path)=>E('a',{href:repo+path,target:'_blank',rel:'noopener noreferrer'},[txt(name)]);
+   panel.append(E('h3',{},[txt('luci-app-batchpkg · '+RELEASE)]),
+    E('p',{},[txt(tr('Групповая установка и обновление пакетов в OpenWrt с APK.','Batch installation and updates for OpenWrt with APK.'))]),
+    cards([[tr('Автор','Author'),'Yrasoff'],[tr('Версия пакета','Package version'),VERSION],[tr('Канал','Channel'),stats[4]],[tr('Лицензия','License'),'MIT']]),
+    bar(link('GitHub',''),link(tr('Документация','Documentation'),ru?'/blob/main/README.md':'/blob/main/README.en.md'),
+     link(tr('История изменений','Changelog'),'/blob/main/CHANGELOG.md'),link(tr('Выпуски','Releases'),'/releases'),
+     link(tr('Сообщить об ошибке','Report an issue'),'/issues/new'),link('MIT','/blob/main/LICENSE')),
+    E('p',{},[txt(tr('Не прикладывайте к отчётам архивы настроек, токены, пароли и адреса устройств.','Remove configuration archives, tokens, passwords and device addresses from issue reports.'))]));
   }
   function options(){
    monitorControls();
    storagePicker();
-   const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':'Резерв МиБ'});
+   const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':tr('Резерв МиБ','Reserve MiB')});
    const track=select([['stable','Stable'],['development','Development']],stats[4],()=>{});
-   panel.append(E('h3',{},[txt('Параметры APK')]),
-    bar(txt('Оставлять свободно, МиБ'),field,txt('Канал приложения'),track,action('Сохранить',()=>task('Настройки',async()=>{
-     await execute(['settings',field.value,track.value]);await settings();versionInfo='';draw();show('Настройки сохранены');
+   panel.append(E('h3',{},[txt(tr('Параметры APK','APK settings'))]),
+    bar(txt(tr('Оставлять свободно, МиБ','Keep free, MiB')),field,txt(tr('Канал приложения','App channel')),track,action(tr('Сохранить','Save'),()=>task(tr('Настройки','Settings'),async()=>{
+     await execute(['settings',field.value,track.value]);await settings();versionInfo='';draw();show(tr('Настройки сохранены','Settings saved'));
     }),true)),
-    E('h3',{},[txt('luci-app-batchpkg · '+VERSION)]),
+    E('h3',{},[txt('luci-app-batchpkg · '+RELEASE)]),
     bar(E('a',{href:'https://github.com/Yrasoff/luci-app-batchpkg',target:'_blank',rel:'noopener'},[txt('Yrasoff/luci-app-batchpkg')]),
-     txt('Сохранённый канал: '+stats[4]),action('Проверить обновления',()=>task('Проверка GitHub',async()=>{
+     txt(tr('Сохранённый канал: ','Saved channel: ')+stats[4]),action(tr('Проверить обновления','Check for updates'),()=>task(tr('Проверка GitHub','Checking GitHub'),async()=>{
       versionInfo='';draw();
       const info=(await execute(['check'])).trim();
-      if(!/^\d+\.\d+\.\d+ [a-f0-9]{64} (stable|development) (https|usign)$/.test(info)) throw Error('Некорректный ответ проверки. Обновите страницу через Ctrl+F5.');
+      if(!/^\d+\.\d+\.\d+ [a-f0-9]{64} (stable|development) (https|usign)$/.test(info)) throw Error(tr('Некорректный ответ проверки. Обновите страницу через Ctrl+F5.','Invalid update response. Force reload with Ctrl+F5.'));
       versionInfo=info;notice.replaceChildren();draw();
      }))));
    if(!versionInfo) return;
    const [latest,hash,channel,mode]=versionInfo.split(' ');
-   if(!newer(latest)){panel.append(E('p',{},[txt('Версия канала '+latest+'. Новых версий нет.')]));return;}
-   const trust=mode==='usign'?'Роутер проверит SHA-256 и подпись usign по установленному ключу.':
-    'Установщик и SHA-256 поступают из одного репозитория GitHub. Проверка подписи не настроена.';
-   const update=action('Обновить приложение',()=>{
-    ui.showModal('Установить '+latest+'?',[
-     E('p',{},[txt('Источник — Yrasoff/luci-app-batchpkg · '+channel+'. '+trust)]),
-     E('p',{},[txt('После проверки роутер сохранит копию настроек и запустит установщик с правами root. Сеанс LuCI может завершиться.')]),
-     bar(button('Отмена',()=>ui.hideModal()),action('Установить версию '+latest,()=>{
-      ui.hideModal();task('Обновление приложения',async()=>{
+   if(!newer(latest)){panel.append(E('p',{},[txt(tr('Версия канала ','Channel version ')+latest+tr('. Новых версий нет.','. No new version.'))]));return;}
+   const trust=mode==='usign'?tr('Роутер проверит SHA-256 и подпись usign по установленному ключу.','The router will verify SHA-256 and the usign signature with the installed key.'):
+    tr('Установщик и SHA-256 поступают из одного репозитория GitHub. Проверка подписи не настроена.','The installer and SHA-256 come from the same GitHub repository. Signature verification is not configured.');
+   const update=action(tr('Обновить приложение','Update application'),()=>{
+    ui.showModal(tr('Установить ','Install ')+latest+'?',[
+     E('p',{},[txt(tr('Источник — Yrasoff/luci-app-batchpkg · ','Source — Yrasoff/luci-app-batchpkg · ')+channel+'. '+trust)]),
+     E('p',{},[txt(tr('После проверки роутер сохранит копию настроек и запустит установщик с правами root. Сеанс LuCI может завершиться.','After verification the router will back up settings and run the installer as root. The LuCI session may end.'))]),
+     bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),action(tr('Установить версию ','Install version ')+latest,()=>{
+      ui.hideModal();task(tr('Обновление приложения','Updating application'),async()=>{
        await execute(['selfupdate',latest,hash,channel,mode]);
        versionInfo='';
        panel.replaceChildren();
        const live=liveVersion(await read('info'));
-       if(live!==latest) throw Error('Ожидалась версия '+latest+', на роутере '+(live||'версия неизвестна')+'. Проверьте состояние по SSH перед повтором.');
-       show('Установлена версия '+live+'. Перезагрузка LuCI…');
+       if(live!==latest) throw Error(tr('Ожидалась версия ','Expected version ')+latest+tr(', на роутере ',', router reports ')+(live||tr('версия неизвестна','unknown version'))+tr('. Проверьте состояние по SSH перед повтором.','. Check via SSH before retrying.'));
+       show(tr('Установлена версия ','Installed version ')+live+tr('. Перезагрузка LuCI…','. Reloading LuCI…'));
        window.location.reload();
       },true);
      },true))
     ]);
    },true);
-   panel.append(E('p',{},[txt('Доступна версия '+latest+'. '+trust)]),bar(update),details('SHA-256 установщика',hash));
+   panel.append(E('p',{},[txt(tr('Доступна версия ','Available version ')+latest+'. '+trust)]),bar(update),details(tr('SHA-256 установщика','Installer SHA-256'),hash));
   }
   function open(i,category=-1){
-   return task('Загрузка',async()=>{
+   return task(tr('Загрузка','Download'),async()=>{
     if(i===3&&!catalog) catalog=indexed(await query('catalog'));
     if(i===6) report=await read('history');
     if([0,4,5,7].includes(i)) await settings();
@@ -910,7 +957,7 @@ return view.extend({
   function navigation(){
    if(!compact.matches){nav.replaceChildren(bar(...tabs.map((label,i)=>button(label,()=>open(i),tab===i))));return;}
    const picker=select(tabs.map((name,i)=>[i,name]),tab,value=>{picker.value=String(tab);open(+value);});
-   picker.setAttribute('aria-label','Раздел приложения');
+   picker.setAttribute('aria-label',tr('Раздел приложения','Application section'));
    nav.replaceChildren(E('div',{class:'bp53-nav'},[picker]));
   }
   function resize(){
@@ -919,32 +966,33 @@ return view.extend({
   }
   compact.addEventListener?.('change',resize);
   function draw(category=-1){
-   header.replaceChildren(cards([['Обновления',updates.size,()=>open(1)],['Установлено',installed.size,()=>open(2)],['Исключения',held.size,()=>open(4)],['Свободно на /',size(stats[0]*1024)]]),
-    bar(action('Обновить списки',()=>refresh(true),true),button('Перечитать',()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
+   header.replaceChildren(cards([[tr('Обновления','Updates'),updates.size,()=>open(1)],[tr('Установлено','Installed'),installed.size,()=>open(2)],[tr('Исключения','Exclusions'),held.size,()=>open(4)],[tr('Свободно на /','Free on /'),size(stats[0]*1024)]]),
+    bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),button(tr('Перечитать','Reload'),()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
    navigation();reflow=null;
    panel.replaceChildren();
    if(tab===0){
     panel.append(overview(),connectionSummary(),
-     bar(button('Настроить проверку APK',()=>open(7)),txt(monitoring.lastScan||'Нет результатов автоматической проверки')),
-     bar(button('Проверить сеть',diagnose),action('Проверить защиту',()=>task('Проверка защиты',async()=>{
+     bar(button(tr('Настроить проверку APK','Configure APK checks'),()=>open(7)),txt(statusText(monitoring.lastScan)||tr('Нет результатов автоматической проверки','No automatic check results'))),
+     bar(button(tr('Проверить сеть','Check network'),diagnose),action(tr('Проверить защиту','Test guard'),()=>task(tr('Проверка защиты','Testing guard'),async()=>{
       show((await execute(['guardtest'])).trim());
-     }))),block(network||'Проверка сети ещё не выполнялась.'),
-     details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
-     details('Без совпадения и обновлений ('+missing.length+')',missing.join('\n')||'Нет'));
+     }))),block(statusText(network)||tr('Проверка сети ещё не выполнялась.','No network check yet.')),
+     details(tr('Старая версия вне индекса (','Older version outside indexes (')+outdated.length+')',outdated.join('\n')||tr('Нет','None')),
+     details(tr('Без совпадения и обновлений (','No match or upgrade (')+missing.length+')',missing.join('\n')||tr('Нет','None')));
     offer();
    } else if(tab<=4) packages(category);
    else if(tab===5){
     storagePicker();
-    panel.append(E('h3',{},[txt('Последняя копия конфигурации')]),
-     E('p',{},[txt('Архив содержит пароли и ключи. '+(storeKey==='ram'?'В памяти остаётся одна копия до перезагрузки.':'На диске создаются отдельные архивы с датой и временем. Лимит хранения настраивается ниже.'))]),
-     bar(txt(+stats[5]?size(stats[5]):'Пока нет доступной копии'),action('Создать копию',()=>snapshot(false),true,!ready),
-     action('Скачать архив',()=>task('Скачивание',download),false,!ready||!+stats[5])));
+    panel.append(E('h3',{},[txt(tr('Последняя копия конфигурации','Latest configuration backup'))]),
+     E('p',{},[txt(tr('Архив содержит пароли и ключи. ','The archive contains passwords and keys. ')+(storeKey==='ram'?tr('В памяти остаётся одна копия до перезагрузки.','RAM holds one backup until reboot.'):tr('На диске создаются отдельные архивы с датой и временем. Лимит хранения настраивается ниже.','Drive archives have timestamps. Set the retention limit below.')))]),
+     bar(txt(+stats[5]?size(stats[5]):tr('Пока нет доступной копии','No backup available')),action(tr('Создать копию','Create backup'),()=>snapshot(false),true,!ready),
+     action(tr('Скачать архив','Download archive'),()=>task(tr('Скачивание','Downloading'),download),false,!ready||!+stats[5])));
     backupOptions();
    }
-   else if(tab===6) panel.append(bar(button('Обновить журнал',()=>open(6)),txt('Последние 40 записей до перезагрузки')),block(report||'Нет записей'),details('Последний вывод APK на странице',last||'Нет данных'));
-   else options();
+   else if(tab===6) panel.append(bar(button(tr('Обновить журнал','Refresh log'),()=>open(6)),txt(tr('Последние 40 записей до перезагрузки','Last 40 entries until reboot'))),block(report||tr('Нет записей','No entries')),details(tr('Последний вывод APK на странице','Last APK output on this page'),last||tr('Нет данных','No data')));
+   else if(tab===7) options();
+   else about();
   }
-  panel.append(action('Обновить списки',()=>refresh(true)),button('Перечитать',()=>refresh(false)));
+  panel.append(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true)),button(tr('Перечитать','Reload'),()=>refresh(false)));
   refresh(false);
   checkGuard(true);
   return root;
