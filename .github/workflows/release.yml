@@ -1,0 +1,43 @@
+name: OpenWrt
+on:
+  push:
+    branches: [main, rc/1.0.0]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test LuCI, installer and guard
+        run: |
+          python3 tools/build.py
+          git diff --exit-code
+          node tests/ui.cjs
+          sh tests/install.sh
+          sh tests/wget.sh
+          sh tests/backend.sh
+          python3 tests/upgrade.py
+          python3 tests/guard.py
+      - name: SDK prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential gawk gettext libncurses-dev libssl-dev python3-setuptools rsync swig unzip zstd
+      - name: Compile APK
+        run: bash tools/sdk.sh
+      - name: Collect installer and checksums
+        run: |
+          version=$(sed -n 's/^PKG_VERSION:=//p' Makefile)
+          cp "batchpkg-$version.sh" dist/
+          (cd dist && sha256sum *.apk *.sh > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: batchpkg
+          path: dist/
+          if-no-files-found: error
