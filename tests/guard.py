@@ -5,6 +5,7 @@ import tempfile
 import subprocess as sp
 import time
 import re
+import shutil
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -15,7 +16,12 @@ with tempfile.TemporaryDirectory() as tmp:
     init.mkdir()
     clock = root/'clock'
     clock.write_text('1000\n')
-    env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], R=tmp)
+    # Model the standard OpenWrt PATH, with flock but without timeout.
+    for command in ('awk cat chmod cp cut date df flock grep gzip gunzip touch id ls mkdir mktemp mv '
+                    'python3 rm rmdir sha256sum sort tail tar uname wc').split():
+        (root/command).symlink_to(shutil.which(command))
+    env = dict(os.environ, PATH=tmp, R=tmp)
+    assert not shutil.which('timeout',path=tmp)
     def script(name, body):
         path = root/name
         path.write_text('#!/bin/sh\n'+body+'\n')
@@ -67,7 +73,13 @@ sp.Popen(cmd,start_new_session=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=op
     def apply(rc=0,**extra):
         run('preview','upgrade','app')
         return run('apply','guarded','120','upgrade','app',rc=rc,**extra)
-    apply(1,NO_WORKER='1')
+    assert 'procd' in run('guardtest',rc=1,NO_WORKER='1')
+    assert 'Защита готова' in run('guardtest')
+    assert run('protection').startswith('idle ')
+    assert not list(state.glob('guard.*'))
+    assert not (state/'config.tar.gz').exists()
+    failed=apply(1,NO_WORKER='1')
+    assert 'procd' in failed and 'Upgrading' not in failed,failed
     apply(1,CHANGES='network.pending=1')
     run('apply','guarded','1','upgrade','app',rc=2)
     assert not (root/'commits').exists()
@@ -109,6 +121,13 @@ sp.Popen(cmd,start_new_session=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=op
     wait('idle')
     assert (config/'network').read_text()=='saved\n'
     assert (root/'reloads').read_text()=='reload\nreload\n'
-    assert not list(state.glob('guard.*'))
+    assert not list(state.glob('guard.*')),list(state.glob('guard.*/*'))
     assert not (root/'errors').read_text()
+    # The fallback terminates a stuck service instead of waiting indefinitely.
+    script('init/network','exec /bin/sleep 30')
+    apply()
+    wait('pending')
+    clock.write_text('1363\n')
+    wait('idle')
+    assert 'Восстановление неполное' in run('protection')
     print('Independent worker, lock, confirmation and timeout OK')

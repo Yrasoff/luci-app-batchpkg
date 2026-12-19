@@ -74,7 +74,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.9.0';
+const VERSION='0.9.1';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -926,7 +926,9 @@ return view.extend({
    if(tab===0){
     panel.append(overview(),connectionSummary(),
      bar(button('Настроить проверку APK',()=>open(7)),txt(monitoring.lastScan||'Нет результатов автоматической проверки')),
-     bar(button('Проверить сеть',diagnose)),block(network||'Проверка сети ещё не выполнялась.'),
+     bar(button('Проверить сеть',diagnose),action('Проверить защиту',()=>task('Проверка защиты',async()=>{
+      show((await execute(['guardtest'])).trim());
+     }))),block(network||'Проверка сети ещё не выполнялась.'),
      details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
      details('Без совпадения и обновлений ('+missing.length+')',missing.join('\n')||'Нет'));
     offer();

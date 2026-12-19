@@ -126,6 +126,9 @@
         ],
         "/usr/libexec/batchpkg confirm *": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg guardtest": [
+          "exec"
         ]
       },
       "ubus": {

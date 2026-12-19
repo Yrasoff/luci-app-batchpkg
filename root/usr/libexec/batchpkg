@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=0.9.0
+version=0.9.1
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -449,6 +449,23 @@ hold_many() (
  for n do grep -Fxq "$n" "$holds.new" || echo "$n" >> "$holds.new" || return 1; done
  mv "$holds.new" "$holds"
 )
+# Some OpenWrt BusyBox builds omit timeout. Bound the direct child in ash too.
+bounded() (
+ limit=$1; shift
+ if command -v timeout >/dev/null; then exec timeout "$limit" "$@"; fi
+ "$@" &
+ child=$!
+ while kill -0 "$child" 2>/dev/null; do
+   if [ "$limit" -le 0 ]; then
+     kill -KILL "$child" 2>/dev/null
+     wait "$child" 2>/dev/null
+     return 124
+   fi
+   sleep 1
+   limit=$((limit-1))
+ done
+ wait "$child"
+)
 health() {
  lan=нет; route=нет; wifi=0; ssh=нет
  if ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then lan=да; fi
@@ -466,9 +483,7 @@ health() {
   if ping -c 1 -W 2 "$gateway" >/dev/null 2>&1; then gw=да; fi
  fi
  if ! command -v nslookup >/dev/null; then dns='нет nslookup'
- elif command -v timeout >/dev/null; then
-  if timeout 5 nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
- elif nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
+ elif bounded 5 nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
  wan=нет; web=нет
  if ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then wan=да; fi
  if pidof uhttpd >/dev/null || pidof nginx >/dev/null; then web=да; fi
@@ -504,38 +519,47 @@ guard_info() {
 guard_end() {
  echo "$*" > "$state/decision"
  history "$*"
- rm -f "$state/pending" || return 1
+ guard_cleanup
+}
+guard_cleanup() {
  # Remove only our own named snapshot files.
  for name in $guard_files; do rm -f "$gd/$name"; done
- rm -f "$gd/worker" "$gd/pid" "$gd/deadline" "$gd/seconds" "$gd/restoring" "$gd/started"
+ rm -f "$gd/probe" "$gd/worker" "$gd/pid" "$gd/deadline" "$gd/seconds" "$gd/restoring" "$gd/started"
  rmdir "$gd" 2>/dev/null || :
+ rm -f "$state/pending"
 }
 arm_guard() (
- changes=$(uci changes) || return 1
+ changes=$(uci changes) || { echo 'Не удалось прочитать изменения UCI.'; return 1; }
  if [ -n "$changes" ]; then echo 'Сначала примените или отмените несохранённые изменения UCI.'; return 1; fi
- gd=$(mktemp -d "$state/guard.XXXXXX") || return 1
+ gd=$(mktemp -d "$state/guard.XXXXXX") || { echo 'Не удалось создать каталог защиты в /tmp.'; return 1; }
  gid=${gd##*/}
- trap 'guard_end "Защита не запущена. Изменения APK отменены."' EXIT
+ trap 'guard_cleanup' EXIT
  for name in $guard_files; do
    f="$config_dir/$name"
    [ ! -L "$f" ] || { echo "Символическая ссылка в настройках $name"; return 1; }
    [ -e "$f" ] || continue
-   [ -f "$f" ] && cp -p "$f" "$gd/$name" || return 1
-   a=$(sha256sum "$f") && b=$(sha256sum "$gd/$name") && [ "${a%% *}" = "${b%% *}" ] || return 1
+   [ -f "$f" ] && cp -p "$f" "$gd/$name" || { echo "Не удалось скопировать настройки $name"; return 1; }
+   a=$(sha256sum "$f") && b=$(sha256sum "$gd/$name") && [ "${a%% *}" = "${b%% *}" ] || { echo "Ошибка проверки копии $name"; return 1; }
  done
  [ -s "$gd/network" ] || { echo 'Нет копии настроек сети'; return 1; }
  for service in dropbear uhttpd rpcd; do
    if pidof "$service" >/dev/null; then echo "$service" >> "$gd/started"; fi
  done
- cp "$0" "$gd/worker" && echo "$1" > "$gd/seconds" && echo "$gid" > "$state/pending" || return 1
+ cp "$0" "$gd/worker" && echo "$1" > "$gd/seconds" && echo "$gid" > "$state/pending" || { echo 'Не удалось подготовить процесс защиты в /tmp.'; return 1; }
  payload=$(printf '{"name":"batchpkg-watch","instances":{"%s":{"command":["/bin/sh","%s/worker","watch","%s"]}}}' "$gid" "$gd" "$gid")
- ubus call service set "$payload" >/dev/null || return 1
+ ubus call service set "$payload" >/dev/null || { echo 'Не удалось запустить процесс защиты через ubus и procd.'; return 1; }
  tries=0
  until guard_alive; do
-   [ "$tries" -lt 5 ] || return 1
+   [ "$tries" -lt 5 ] || { echo 'За 5 секунд процесс procd не подтвердил готовность. Проверьте /tmp и flock.'; return 1; }
    tries=$((tries+1))
    sleep 1
  done
+ if [ "$1" = 0 ]; then
+   trap - EXIT
+   guard_cleanup || return 1
+   echo 'Защита готова. Проверены копия настроек, запуск через procd и блокировка flock. Пакеты и настройки не изменялись.'
+   return 0
+ fi
  trap - EXIT
  history "Защита включена · $1 с"
 )
@@ -574,7 +598,7 @@ restore_guard() {
      pidof "$service" >/dev/null || mode=restart ;;
    esac
    [ -n "$mode" ] || continue
-   timeout 20 "$init_dir/$service" "$mode" 9>&- >/dev/null 2>&1 || errors="$errors $service"
+   bounded 20 "$init_dir/$service" "$mode" 9>&- >/dev/null 2>&1 || errors="$errors $service"
  done
  if [ -n "$errors" ]; then guard_end "Восстановление неполное. Проверьте:$errors. Используйте архив настроек."
  elif [ -n "$changed" ]; then guard_end "По таймеру восстановлены настройки:$changed. Проверьте связь."
@@ -583,11 +607,17 @@ restore_guard() {
 watch_guard() {
  active_guard && [ "$gid" = "$1" ] && [ "$0" = "$gd/worker" ] || return 1
  read -r seconds < "$gd/seconds" || return 1
+ case "$seconds" in 0|120|180|300|600) ;; *) return 1;; esac
+ # Verify the same FD locking operations before claiming readiness.
+ exec 8>"$gd/probe"
+ flock -n 8 && flock -u 8 || return 1
+ exec 8>&-
  exec 9>"$state/lock"
  echo "$$" > "$gd/pid" || return 1
  # Start the deadline only when the transaction has released its lock.
  flock 9 || return 1
  active_guard && [ "$gid" = "$1" ] || return 0
+ if [ "$seconds" = 0 ]; then guard_cleanup; return 0; fi
  deadline=$(($(uptime_s)+seconds))
  echo "$deadline" > "$gd/deadline" || return 1
  flock -u 9 || return 1
@@ -634,7 +664,7 @@ transaction() {
  (enter_store) 2>/dev/null || { echo 'Подключите диск для копий или смените хранилище'; return 1; }
  invoke_apk simulate "$@" > "$state/simulation" 2>&1
  rc=$?
- cat "$state/simulation"
+ if [ "$action" = preview ] || [ "$rc" != 0 ]; then cat "$state/simulation"; fi
  [ "$rc" = 0 ] || return "$rc"
  check_plan "$@" && kernel_guard || return 1
  { printf '%s\n' "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
@@ -649,7 +679,11 @@ transaction() {
  before=$(health)
  rm -f "$state/decision"
  if [ "$seconds" != 0 ]; then
-   command -v timeout >/dev/null && arm_guard "$seconds" || { echo 'Не удалось запустить защиту. APK не запущен.'; return 1; }
+   if ! arm_guard "$seconds"; then
+     history 'Защита не запущена. Изменения APK отменены.'
+     echo 'Защита не запущена. Пакеты не изменены.'
+     return 1
+   fi
  fi
  printf 'До: %s\n' "$before" > "$state/connection"
  stage 'Применение изменений APK'
@@ -668,6 +702,7 @@ transaction() {
 }
 run() {
  case "$action" in
+  guardtest) arm_guard 0 ;;
   confirm) guard_confirm "$@" ;;
   destination) choose_store "$@" ;;
   suggest) hold_many "$@" ;;
@@ -717,7 +752,7 @@ case "$1" in
  info) echo "batchpkg=$version · Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
        [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
- confirm|monitor|autoscan|botstore|botclear|bottest|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
+ guardtest|confirm|monitor|autoscan|botstore|botclear|bottest|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
  *) exit 2 ;;
 esac
 exec 9>"$state/lock"
