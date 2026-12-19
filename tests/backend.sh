@@ -7,13 +7,19 @@ sed -e "s|^admin_key=.*|admin_key=$d/admin.pub|" -e "s|^release_key=.*|release_k
 cat > "$d/apk" <<'MOCK'
 #!/bin/sh
 case "$1" in
- info) exit 1 ;;
+ info) [ "$3" = app ] || exit 1 ;;
  --simulate)
     echo "After this operation, ${SIZE:-53} KiB of additional disk space will be used."
-    echo "( 1/1) ${ACTION:-Upgrading} ${PKG:-app} (1 -> ${VERSION:-2})"
+    case "$3" in
+      del|fix)
+       if [ "$3" = del ]; then verb=Purging; else verb=Reinstalling; fi
+       echo "(1/1) ${ACTION:-$verb} ${PKG:-app} (${VERSION:-1})"
+       if [ -n "${EXTRA:-}" ]; then echo '(2/2) Purging dependency (1)'; fi ;;
+      *) echo "( 1/1) ${ACTION:-Upgrading} ${PKG:-app} (1 -> ${VERSION:-2})" ;;
+    esac
     exit "${FAIL:-0}" ;;
  query) echo "$*" >>"$d/queries"; echo '[]' ;;
- upgrade|add) echo "$*" >> "$d/changed"; exit "${RESULT:-0}" ;;
+ upgrade|add|del|fix) echo "$*" >> "$d/changed"; exit "${RESULT:-0}" ;;
 esac
 MOCK
 cat > "$d/sysupgrade" <<'MOCK'
@@ -60,6 +66,35 @@ test "$(stat -c %a "$d/state/config.tar.gz")" = 600
 check 0 preview add app
 RESULT=7 check 7 apply add app
 grep -q 'apply код=7' "$d/state/history"
+if "$d/helper" repometa --help; then exit 1; fi
+"$d/helper" localmeta app | grep '"protected":false' >/dev/null
+"$d/helper" localmeta busybox | grep '"protected":true' >/dev/null
+"$d/helper" repometa app | grep -q '[][]'
+check 2 preview del app other
+check 2 preview fix --force
+check 1 preview del busybox
+check 1 preview del missing
+check 0 hold app
+check 1 preview del app
+check 0 unhold app
+EXTRA=yes check 1 preview del app
+PKG=other check 1 preview del app
+ACTION=Purging check 1 preview fix app
+ACTION=Upgrading check 1 preview fix app
+check 0 preview del app
+VERSION=3 check 1 apply del app
+BAD=1 check 1 apply del app
+check 1 apply fix app
+test "$(wc -l < "$d/changed")" = 2
+check 0 preview fix app
+check 0 apply fix app
+test "$(tail -1 "$d/changed")" = 'fix --reinstall app'
+check 0 preview del app
+check 0 apply del app
+test "$(tail -1 "$d/changed")" = 'del app'
+check 1 apply del app
+check 0 refresh
+"$d/helper" stats | awk 'NF!=8 || $7<=0 || $8<=0 {exit 1}'
 echo 'backend tests OK'
 SIZE=0 check 0 preview upgrade app
 grep -q 'Дополнительно по APK: 0 КиБ' <<END
@@ -84,18 +119,18 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.5.4
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.6.1
 check 0 check
-echo "$out" | grep -q '^0.5.4 .* stable https$'
-check 1 selfupdate 0.5.4 "$HASH" development https
-check 1 selfupdate 0.5.4 "$HASH" stable usign
-check 1 selfupdate 0.5.4 incorrect stable https
+echo "$out" | grep -q '^0.6.1 .* stable https$'
+check 1 selfupdate 0.6.1 "$HASH" development https
+check 1 selfupdate 0.6.1 "$HASH" stable usign
+check 1 selfupdate 0.6.1 incorrect stable https
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH" stable https
 echo '#' >> "$d/future"
-check 1 selfupdate 0.5.4 "$HASH" stable https
+check 1 selfupdate 0.6.1 "$HASH" stable https
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.5.4 "$HASH" stable https
+check 0 selfupdate 0.6.1 "$HASH" stable https
 grep -q updated "$d/done"
 rm "$d/done"
 echo test > "$d/release.pub"
@@ -105,14 +140,14 @@ cat > "$d/usign" <<'MOCK'
 MOCK
 chmod +x "$d/usign"
 check 0 check
-echo "$out" | grep -q '^0.5.4 .* stable usign$'
-check 1 selfupdate 0.5.4 "$HASH" stable https
-check 1 selfupdate 0.5.4 "$HASH" stable usign
+echo "$out" | grep -q '^0.6.1 .* stable usign$'
+check 1 selfupdate 0.6.1 "$HASH" stable https
+check 1 selfupdate 0.6.1 "$HASH" stable usign
 echo invalid > "$d/mock.sig"
-check 1 selfupdate 0.5.4 "$HASH" stable usign
+check 1 selfupdate 0.6.1 "$HASH" stable usign
 test ! -f "$d/done"
 echo verified > "$d/mock.sig"
-check 0 selfupdate 0.5.4 "$HASH" stable usign
+check 0 selfupdate 0.6.1 "$HASH" stable usign
 grep -q updated "$d/done"
 echo 'update tests OK'
 check 2 suggest extra0 '../bad'

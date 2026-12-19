@@ -32,7 +32,7 @@ const phoneStyle=`
 .bp53-fields {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:5px 10px;font-size:13px;margin:2px 0 8px}
 .bp53-fields span{opacity:.78}
 .bp53-fields bdi{text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.bp53-foot {border-top:1px solid rgba(135,144,153,.23);min-height:42px;padding-top:5px;font-size:13px}
+.bp53-foot {flex-wrap:wrap;border-top:1px solid rgba(135,144,153,.23);min-height:42px;padding-top:5px;font-size:13px}
 .bp53-foot .btn{width:auto!important;min-height:40px!important;font-size:13px!important;padding:6px 12px!important;margin:0!important}
 .bp53-dialog {max-width:100%;min-width:0;max-height:42vh;overflow:auto}
 @media (max-width:900px){
@@ -42,7 +42,7 @@ const phoneStyle=`
  .bp53-bar>.btn,.bp53-controls>.btn,.bp53-pages>.btn{min-height:44px!important;height:auto!important;white-space:normal!important;line-height:1.25!important;margin:0!important;padding:7px 9px!important;max-width:100%;overflow-wrap:anywhere}
  .bp53-bar>.btn{flex:1 1 8rem}
  .bp53-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:7px!important}
- .bp53-metrics>div{padding:10px!important;font-size:13px;overflow-wrap:anywhere}
+ .bp53-metrics>div,.bp53-metrics>button{padding:10px!important;font-size:13px;overflow-wrap:anywhere}
  .bp53-root .bp53-controls,.bp53-root .bp53-pages{display:grid;gap:8px;align-items:center;margin:10px 0;grid-template-columns:repeat(2,minmax(0,1fr))}
  .bp53-controls>.btn,.bp53-controls>select,.bp53-controls>input,.bp53-wide>input[type=search],.bp53-wide>.btn,.bp53-nav>select {width:100%!important}
  .bp53-controls .bp53-wide {grid-column:1/-1}
@@ -74,15 +74,24 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.5.3';
+const VERSION='0.6.0';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
+const categoryRules=[
+ [3,/^(kernel$|kmod-|.*firmware|base-files$|libc$|libgcc|busybox$|procd|apk|libubus|libubox|libuci($|[0-9])|libustream|libopenssl|libmbedtls|ucode$|ubus$|ubusd$|ubox$)/],
+ [0,/^luci-i18n-/],
+ [2,/^(luci-(proto-|app-(firewall|openvpn|network|wireguard|pbr|sqm|dns|https-dns|banip|adblock|passwall|zapret|podkop))|rpcd|netifd|wpad|hostapd|wifi-|wireless-|firewall|nft|iptables|dnsmasq|odhcp|dropbear|openssh|uhttpd|libiwinfo|ppp|openvpn|wireguard|uclient|libuclient|iproute|ip-full|.*mt76|.*mt79|.*rtw88|tachyon|zapret)/],
+ [1,/^(luci|ucode-|cgi-io)/],
+];
 function group(n) {
- if (/^(kernel$|kmod-|.*firmware|base-files$|libc$|libgcc|busybox$|procd|apk|libubus|libubox|libuci($|[0-9])|libustream|libopenssl|libmbedtls|ucode$|ubus$|ubusd$|ubox$)/.test(n)) return 3;
- if (/^luci-i18n-/.test(n)) return 0;
- if (/^(luci-(proto-|app-(firewall|openvpn|network|wireguard|pbr|sqm|dns|https-dns|banip|adblock|passwall|zapret|podkop))|rpcd|netifd|wpad|hostapd|wifi-|wireless-|firewall|nft|iptables|dnsmasq|odhcp|dropbear|openssh|uhttpd|libiwinfo|ppp|openvpn|wireguard|uclient|libuclient|iproute|ip-full|.*mt76|.*mt79|.*rtw88|tachyon|zapret)/.test(n)) return 2;
- return /^(luci|ucode-|cgi-io)/.test(n)?1:0;
+ return categoryRules.find(([,rule])=>rule.test(n))?.[0]??0;
+}
+function reason(n){
+ const rule=categoryRules.find(([,re])=>re.test(n));
+ if(!rule) return 'Имя не совпало с правилами для системных, сетевых и интерфейсных пакетов.';
+ if(rule[0]===0) return 'Префикс luci-i18n- обозначает перевод интерфейса.';
+ return 'Совпадение по имени «'+rule[1].exec(n)[0]+'». ';
 }
 function badge(n) {
  const g=group(n);
@@ -115,17 +124,18 @@ function details(label,s) {
  return E('details',{style:'margin:1em 0'},[E('summary',{style:'cursor:pointer'},[txt(label)]),block(s)]);
 }
 function cards(items) {
- return E('div',{class:'bp53-metrics',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value])=>
-  E('div',{style:'border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px'},[
-   E('div',{style:'opacity:.8'},[txt(label)]),E('strong',{style:'display:block;font-size:1.45em;margin-top:.25em'},[txt(value)])])));
+ return E('div',{class:'bp53-metrics',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value,click,color])=>
+  E(click?'button':'div',{...(click?{type:'button',click,'aria-label':'Открыть · '+label}:{}),
+   style:'display:block;box-sizing:border-box;min-width:0;width:100%;height:auto;white-space:normal;text-align:left;color:inherit;line-height:1.35;overflow-wrap:anywhere;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px;'+(click?'cursor:pointer;':'')+(color?'border-left:4px solid '+color:'')},[
+   E('span',{style:'opacity:.8'},[txt(label+(click?' ›':''))]),E('strong',{style:'display:block;font-size:1.18em;margin-top:.25em'},[txt(value)])])));
 }
 function parsePlan(plan) {
  const rows=[];
  for(const line of plan.split('\n')) {
-  const match=/^\( *\d+\/\d+\) (Installing|Upgrading|Replacing|Reinstalling) ([^\s@]+)(?:@\S+)? \(([^)]+)\)/.exec(line);
+  const match=/^\( *\d+\/\d+\) (Installing|Upgrading|Replacing|Reinstalling|Purging) ([^\s@]+)(?:@\S+)? \(([^)]+)\)/.exec(line);
   if (!match) continue;
   const versions=match[3].split(' -> ');
-  rows.push([match[2],versions.length===2?versions[0]:'—',versions[versions.length-1]]);
+  rows.push([match[2],match[1]==='Installing'?'—':versions[0],match[1]==='Purging'?'Удалён':versions[versions.length-1]]);
  }
  const down=/Need to download ([\d.]+ \w+) of packages/.exec(plan);
  const delta=/After this operation, ([\d.]+ \w+) of (additional disk space will be used|disk space will be freed)/.exec(plan);
@@ -143,7 +153,7 @@ return view.extend({
   const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
   const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt('Пакеты группой · '+VERSION)]),header,nav,notice,panel]);
   let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
-  let pageSize=compact.matches?25:50, missing=[], outdated=[], network='', last='', report='', versionInfo='';
+  let pageSize=compact.matches?25:50, missing=[], outdated=[], network='', networkAt='', last='', report='', versionInfo='';
   const read=k=>fs.exec_direct(helper,[k],'text');
   const action=(label,fn,primary=false,off=false)=>{
    const b=button(label,fn,primary); b.disabled=readonly||off; return b;
@@ -178,7 +188,7 @@ return view.extend({
   }
   async function settings(){
    const data=(await read('stats')).trim().split(/\s+/);
-   if(data.length!==6) throw Error('Проверьте версию серверной части и обновите страницу');
+   if(data.length!==8) throw Error('Проверьте версию серверной части и обновите страницу');
    stats=data;
    const lines=(await read('storage')).trimEnd().split('\n');
    const [key,status,dir]=lines.shift().split(' ');
@@ -261,10 +271,10 @@ return view.extend({
   }
   function diagnose(){
    task('Проверка сети',async()=>{notice.replaceChildren();
-    network='Проверяем сеть…';draw();
+    network='';networkAt='';
     try {network=(await read('health')).trim()||'Диагностика не вернула данных';}
     catch(err){network='Ошибка проверки сети: '+err.message;}
-    draw();});
+    networkAt=new Date().toLocaleTimeString('ru-RU');draw();});
   }
   async function download(){
    const blob=await fs.exec_direct(helper,['download'],'blob');
@@ -283,9 +293,10 @@ return view.extend({
     show(saved.trim()+' · '+size(stats[5]));if(tab===5) draw();
    },true);
   }
-  function preview(add,names,hidden=0){
+  function preview(add,names,hidden=0,op=add?'add':'upgrade'){
    if(!names.length||readonly) return;
-   const args=[add?'add':'upgrade',...names];
+   const args=[op,...names];
+   const verb={add:'Установить',upgrade:'Обновить',del:'Удалить',fix:'Переустановить'}[op];
    task('Проверка зависимостей',async()=>{
     const raw=await execute(['preview',...args]);
     const plan=parsePlan(raw), chosen=new Set(names);
@@ -295,18 +306,18 @@ return view.extend({
     if(!count||plan.rows.length!==Number(count[1])) throw Error('План разобран не полностью. Установка остановлена.\n'+raw);
     const skipped=names.filter(n=>!plan.rows.some(r=>r[0]===n));
     function confirm(){
-     ui.showModal('План изменений · '+plan.rows.length,[
+     ui.showModal((op==='del'||op==='fix')?verb+' · '+names[0]:'План изменений · '+plan.rows.length,[
       cards([['Выбрано',names.length],['Зависимости',extra.length],['Загрузка',plan.download],['Изменение места',plan.space],['Свободно',size(stats[0]*1024)]]),
       E('p',{},[txt('По плану с зависимостями · '+breakdown(plan.rows.map(r=>r[0])))]),
       E('strong',{},[txt(hidden?'Включены скрытые фильтром пакеты: '+hidden+'.':'')]),
-      E('p',{},[txt('APK проверил зависимости. Копия перед установкой: '+locationText()+'. Автоотката нет.')]),
+      E('p',{},[txt('APK проверил зависимости. Копия настроек перед изменением: '+locationText()+'. Копия не содержит файлы пакетов. Автоотката нет.')]),
       E('strong',{},[txt(risk.length?'⚠ Возможна потеря доступа. Проверьте '+risk.join(', '):'')]),
       E('p',{},[txt(skipped.length?'Без изменений по плану: '+skipped.join(', '):'')]),
       table(['Пакет','Было','Будет','Категория'],plan.rows.map(([n,a,b])=>[n+(chosen.has(n)?'':' · зависимость'),a,b,badge(n)])),
       details('Технический вывод APK',raw),
       bar(button('Отмена',()=>ui.hideModal()),action('Создать и скачать копию',()=>{
        ui.hideModal();task('Копирование',async()=>{await execute(['snapshot']);await download();return confirm;});
-      }),action(add?'Установить':'Обновить',()=>{
+      }),action(verb,()=>{
        ui.hideModal();
        task('Применение пакетов',async()=>{
         show('Если связь прервётся, проверьте историю перед повтором.');
@@ -314,9 +325,9 @@ return view.extend({
          last=await execute(['apply',...args]);
          removeSelection(add,names);
          const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
-         network=checks.find(l=>l.startsWith('После:'))||'';
+         network=checks.find(l=>l.startsWith('После:'))||'';networkAt=network?new Date().toLocaleTimeString('ru-RU'):'';
          show(['APK завершил операцию. Изменений по плану: '+plan.rows.length,...checks].join('\n'),last);
-        } finally {tab=1;await reload();draw();}
+        } finally {tab=op==='del'||op==='fix'?2:1;await reload();draw();}
        },true);
       },true))
      ]);
@@ -324,13 +335,82 @@ return view.extend({
     return confirm;
    },true);
   }
-  function categoryHint(){
-   const help=[
+  const categoryHelp=[
     'Обычные — переводы и прочие компоненты, для которых не определена особая роль. Риск всё равно зависит от их зависимостей.',
     'Интерфейс — части веб-панели. Обновление может временно нарушить отображение страниц или управление настройками.',
     'Сеть — службы подключения, маршрутизации, беспроводного доступа и удалённого управления. Возможен обрыв связи.',
     'Критические — основа системы, драйверы и ключевые библиотеки. Выбираются вручную, замена ядра заблокирована.'
    ];
+  function packageInfo(n){
+   task('Сведения о пакете',async()=>{
+    const current=installed.get(n);
+    const meta=async key=>fs.exec_direct(helper,[key,n],'json');
+    const local=current?await meta('localmeta'):null;
+    const pkg=local?.packages?.find(p=>p.name===n&&p.version===current.version);
+    if(current&&!pkg) throw Error('Установленная версия изменилась. Перечитайте списки.');
+    let repos=[], problem='';
+    if(!held.has(n)){
+     try {repos=(await meta('repometa')).filter(p=>p.name===n);}
+     catch(err){problem='Не удалось получить сведения из индексов. Обновите списки.';}
+    }
+    const parts=[];
+    const field=(label,value)=>parts.push(E('div',{style:'margin:.55em 0'},[
+     E('strong',{style:'display:block;opacity:.8'},[txt(label)]),txt(value)]));
+    const list=value=>Array.isArray(value)?value.join(', ')||'Нет':value||'Нет данных';
+    const g=group(n);
+    field('Описание',pkg?.description||repos[0]?.description||catalog?.get(n)?.description||'Нет описания');
+    parts.push(badge(n));
+    field('Почему эта категория',reason(n)+(g?categoryHelp[g]:''));
+    field('Установлено',pkg?.version||'Нет');
+    if(pkg){
+     field('На диске',size(pkg['installed-size']));
+     field('Зависимости установленной версии',list(pkg.depends));
+     field('От этого пакета зависят',list(pkg['reverse-depends']));
+    }
+    if(!repos.length) field('В репозиториях',held.has(n)?'Проверка отключена в исключениях':problem||'Нет совпадения в текущих индексах');
+    for(const p of repos){
+     parts.push(E('hr'));
+     field('Доступно',p.version);
+     field('Репозитории этой версии',list(p.repositories?.filter(r=>!r.endsWith('/installed'))));
+     field('Загрузка',size(p['file-size']));
+     field('Размер после установки',size(p['installed-size']));
+     field('Зависимости этой версии',list(p.depends));
+    }
+    const controls=bar(button('Закрыть',()=>ui.hideModal()));
+    if(pkg&&!readonly&&!held.has(n)){
+     if(local.protected!==false) field('Действия','Удаление и переустановка защищённого пакета заблокированы.');
+     else {
+      const start=op=>{ui.hideModal();preview(false,[n],0,op);};
+      if(repos.some(p=>p.version===pkg.version)) controls.append(action('План переустановки',()=>start('fix')));
+      else field('Переустановка','Установленная версия не подтверждена в индексах.');
+      controls.append(action('План удаления',()=>start('del')));
+     }
+    }
+    return ()=>ui.showModal('Пакет · '+n,[E('div',{style:'max-height:55vh;overflow:auto;overflow-wrap:anywhere'},parts),controls]);
+   });
+  }
+  function overview(){
+   const totals=[0,0,0,0];
+   let bytes=0, unknown=0;
+   for(const [name,p] of updates){
+    totals[group(name)]++;
+    if(p['file-size']==null||!Number.isFinite(+p['file-size'])) unknown++;
+    else bytes+=Number(p['file-size']);
+   }
+   const stamp=(v,empty)=>+v>0?new Date(+v*1000).toLocaleString('ru-RU'):empty;
+   const healthy=/LAN активна: да/.test(network)&&/маршрут IPv4: да/.test(network)&&/DNS openwrt.org: да/.test(network);
+   const net=!network?'Не проверена':healthy?'LAN, IPv4 и DNS в норме':'Требует проверки';
+   return E('div',{},[
+    E('h3',{},[txt('Обновления по категориям')]),
+    cards(groups.map((g,i)=>[g,totals[i],()=>open(1,i),colors[i]])),
+    cards([['Загрузка без зависимостей',unknown===updates.size&&unknown?'Нет данных':size(bytes)+(unknown?' + ещё '+unknown+' без размера':''),()=>open(1)],
+     ['Индексы обновлены',stamp(stats[7],'Нет данных')],
+     ['Последняя копия',ready?stamp(stats[6],+stats[5]?'Дата неизвестна':'Нет копии'):'Диск недоступен',()=>open(5)],
+     ['Сеть'+(networkAt?' · '+networkAt:''),net,diagnose]])
+   ]);
+  }
+  function categoryHint(){
+   const help=categoryHelp;
    const tip=E('span',{id:'batchpkg-tip',role:'tooltip',style:'position:absolute;z-index:1000;top:calc(100% + 6px);right:0;width:min(24rem,78vw);padding:.9rem 1rem;border-radius:.6rem;background:#202529;color:#f4f6f7;box-shadow:0 6px 22px #0005;font-size:13px;line-height:1.55;white-space:normal;text-align:left'},help.map(s=>E('span',{style:'display:block;margin:.4em 0'},[txt(s)])));
    function shape(tag,attrs){
     const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
@@ -399,7 +479,7 @@ return view.extend({
     E('p',{},[txt('Подключите доверенный диск с записью в /mnt или /media. Для архивов нужна закрытая папка владельца root. При отключении диска установка остановится.')]));
   }
   let reflow=null;
-  function packages(){
+  function packages(category){
    const add=tab===3, list=tab===2||tab===4;
    const source=tab===1?updates:add?catalog:installed;
    const all=(tab===4?[...held]:[...source.keys()]).filter(n=>!add||!installed.has(n));
@@ -422,8 +502,8 @@ return view.extend({
     }
    };
    const info=E('strong'), grid=E('div'), head=E('input',{type:'checkbox','aria-label':'Выбрать найденные без критических'});
-   let page=0, category=-1,filtered=[],key=0,asc=true;
-   const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],-1,v=>{category=+v;find();});
+   let page=0, filtered=[],key=0,asc=true;
+   const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],category,v=>{category=+v;find();});
    const per=select([25,50,100,0].map(v=>[v,v||'Все строки']),pageSize,v=>{pageSize=+v;page=0;renderPage();});
    const top=E('div',{style:'scroll-margin-top:85px'}), bottom=E('div'), filters=E('div'), actions=E('div'), sortBox=E('div');
    function turn(delta){
@@ -528,7 +608,9 @@ return view.extend({
     const pageRows=pageSize?filtered.slice(page*pageSize,(page+1)*pageSize):filtered;
     const rows=pageRows.map(n=>{
      const title=E('span',{title:source.get(n)?.description||''},[txt(n)]);
-     const cells=[title,badge(n),installed.get(n)?.version||'—',[...(available(n)?.versions||[])].join(', ')||'—',size(bytes(n))];
+     const more=button('Подробнее',()=>packageInfo(n));
+     more.setAttribute('aria-label','Подробнее · '+n);
+     const cells=[compact.matches?title:E('div',{style:'display:flex;align-items:center;gap:.6em;flex-wrap:wrap'},[title,more]),badge(n),installed.get(n)?.version||'—',[...(available(n)?.versions||[])].join(', ')||'—',size(bytes(n))];
      const row=columns.map(i=>cells[i]);
      if(!list){
       const cb=E('input',{type:'checkbox','aria-label':n});
@@ -539,7 +621,7 @@ return view.extend({
      }
      row.push(action(held.has(n)?'Вернуть':'Исключить',()=>toggle(n)));
      if(compact.matches) return mobileCard(title,list?null:row[0],cells[1],
-      columns.filter(i=>i>=2).map(i=>[labels[i],cells[i]]),row[row.length-1]);
+      columns.filter(i=>i>=2).map(i=>[labels[i],cells[i]]),E('div',{style:'display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end'},[more,row[row.length-1]]));
      return row;
     });
     grid.replaceChildren(rows.length?(compact.matches?E('div',{class:'bp53-list'},rows):table(headers,rows)):E('p',{},[txt('В этом списке ничего нет. Проверьте фильтр и индексы.')]));
@@ -620,12 +702,12 @@ return view.extend({
    },true);
    panel.append(E('p',{},[txt('Доступна версия '+latest+'. '+trust)]),bar(update),details('SHA-256 установщика',hash));
   }
-  function open(i){
+  function open(i,category=-1){
    return task('Загрузка',async()=>{
     if(i===3&&!catalog) catalog=indexed(await query('catalog'));
     if(i===6) report=await read('history');
     if([0,4,5,7].includes(i)) await settings();
-    tab=i;notice.replaceChildren();draw();
+    tab=i;notice.replaceChildren();draw(category);
    });
   }
   function navigation(){
@@ -639,18 +721,18 @@ return view.extend({
    navigation();if(reflow) reflow();
   }
   compact.addEventListener?.('change',resize);
-  function draw(){
-   header.replaceChildren(cards([['Обновления',updates.size],['Установлено',installed.size],['Исключения',held.size],['Свободно на /',size(stats[0]*1024)]]),
+  function draw(category=-1){
+   header.replaceChildren(cards([['Обновления',updates.size,()=>open(1)],['Установлено',installed.size,()=>open(2)],['Исключения',held.size,()=>open(4)],['Свободно на /',size(stats[0]*1024)]]),
     bar(action('Обновить списки',()=>refresh(true),true),button('Перечитать',()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
    navigation();reflow=null;
    panel.replaceChildren();
    if(tab===0){
-    panel.append(cards(groups.map((g,i)=>[g,[...updates.keys()].filter(n=>group(n)===i).length])),
+    panel.append(overview(),
      bar(button('Проверить сеть',diagnose)),block(network||'Проверка сети ещё не выполнялась.'),
      details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
      details('Без совпадения и обновлений ('+missing.length+')',missing.join('\n')||'Нет'));
     offer();
-   } else if(tab<=4) packages();
+   } else if(tab<=4) packages(category);
    else if(tab===5){
     storagePicker();
     panel.append(E('h3',{},[txt('Последняя копия конфигурации')]),

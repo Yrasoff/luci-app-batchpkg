@@ -4,7 +4,7 @@ umask 077
 state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
-version=0.5.3
+version=0.6.0
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -80,15 +80,19 @@ toggle() {
  mv "$holds.new" "$holds"
 }
 check_plan() {
- awk '
+ awk -v mode="$op" -v target="$1" '
  /^\( *[0-9]+\/[0-9]+\)/ {
+   if ((mode=="del" || mode=="fix") && $0 !~ /^\( *1\/1\) /) exit 1
    sub(/^\( *[0-9]+\/[0-9]+\) /,"")
-   if ($1 !~ /^(Installing|Upgrading|Replacing|Reinstalling)$/) exit 1
    sub(/@.*/,"",$2)
+   if (mode=="del" || mode=="fix") {
+     if (n || $2!=target || $1!=(mode=="del"?"Purging":"Reinstalling") || NF!=3 || $3!~/^[(][^()]+[)]$/) exit 1
+   } else if ($1 !~ /^(Installing|Upgrading|Replacing|Reinstalling)$/) exit 1
    print $2
    n++
  }
  END { if (!n) exit 1 }' "$state/simulation" > "$state/names" || {
+   case "$op" in del|fix) echo 'Разрешена только указанная операция с одним пакетом без изменения других пакетов или версии.'; return 1;; esac
    echo 'Нет изменений или план содержит удаление, понижение версии либо неизвестную операцию.'; return 1;
  }
  while read -r pkg; do
@@ -263,16 +267,36 @@ health() {
  elif nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
  echo "LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh · ответ шлюза: $gw · DNS openwrt.org: $dns"
 }
+protected() {
+ case "$1" in
+  kernel|kmod-*|*firmware*|base-files|libc|libgcc*|busybox|procd*|apk*|libubus*|libubox*|libuci|libuci[0-9]*|libustream*|libopenssl*|libmbedtls*|ucode|ubus|ubusd|ubox|luci|luci-base|luci-app-batchpkg|rpcd*|uhttpd*|dropbear*|openssh-server*|netifd|dnsmasq*|odhcp*|firewall*|wpad*|hostapd*|uci|fstools|opkg|logd|jsonfilter|cgi-io) return 0 ;;
+ esac
+ return 1
+}
+invoke_apk() {
+ phase=$1; shift
+ if [ "$op" = fix ]; then set -- --reinstall "$1"; fi
+ if [ "$phase" = simulate ]; then apk --simulate -vv "$op" "$@"
+ else apk "$op" "$@"
+ fi
+}
 transaction() {
- case "$1" in add|upgrade) op=$1; shift ;; *) return 2;; esac
+ case "$1" in add|upgrade|del|fix) op=$1; shift ;; *) return 2;; esac
  [ "$#" -gt 0 ] || return 2
  for name do
    valid "$name" || return 2
    if held "$name"; then echo "Пакет исключён: $name"; return 1; fi
  done
+ case "$op" in
+  del|fix)
+   [ "$#" = 1 ] || return 2
+   if protected "$1"; then echo 'Защищённый системный пакет'; return 1; fi
+   apk info --installed "$1" >/dev/null 2>&1 || { echo 'Пакет не установлен'; return 1; }
+   ;;
+ esac
  stage 'Проверка зависимостей и места'
  (enter_store) 2>/dev/null || { echo 'Подключите диск для копий или смените хранилище'; return 1; }
- apk --simulate -vv "$op" "$@" > "$state/simulation" 2>&1
+ invoke_apk simulate "$@" > "$state/simulation" 2>&1
  rc=$?
  cat "$state/simulation"
  [ "$rc" = 0 ] || return "$rc"
@@ -287,8 +311,8 @@ transaction() {
  history "Начало $op ($#)"
  backup || return 1
  before=$(health)
- stage 'Установка пакетов'
- apk "$op" "$@"
+ stage 'Применение изменений APK'
+ invoke_apk commit "$@"
  result=$?
  stage 'Проверка сети, Wi-Fi и SSH'
  sleep 2
@@ -309,17 +333,27 @@ run() {
   check) fetch_release && echo "$latest $digest $channel $verification" ;;
   selfupdate) self_update "$@" ;;
   hold|unhold) toggle "$action" "$@" ;;
-  refresh) stage 'Обновление репозиториев'; apk update ;;
+  refresh) stage 'Обновление репозиториев'; apk update && date +%s > "$state/refreshed" ;;
   preview|apply) transaction "$@" ;;
  esac
 }
 case "$1" in
+ localmeta|repometa)
+   [ "$#" = 2 ] && valid "$2" || exit 2
+   if [ "$1" = localmeta ]; then
+     if protected "$2"; then echo '{"protected":true,"packages":'; else echo '{"protected":false,"packages":'; fi
+     apk query --fields name,version,description,installed-size,depends,reverse-depends --format json --installed --from system "$2" || exit 1
+     echo '}'; exit 0
+   fi
+   exec apk query --fields name,version,description,file-size,installed-size,depends,repositories --format json --from repositories --available "$2" ;;
  storage) storage_info; exit 0 ;;
  download) enter_store && last_file || exit 1; exec cat "$file" ;;
  stats)
    bytes=0
    bytes=$( (enter_store && last_file && wc -c < "$file") 2>/dev/null ) || bytes=0
-   echo "$(free_kb /) $(free_kb /tmp) $(uname -r) $reserve $channel $bytes"
+   stamp=$( (enter_store && last_file && (stat -c %Y "$file" || date -r "$file" +%s)) 2>/dev/null ) || stamp=0
+   checked=$(cat "$state/refreshed" 2>/dev/null) || checked=0
+   echo "$(free_kb /) $(free_kb /tmp) $(uname -r) $reserve $channel $bytes $stamp $checked"
    exit 0 ;;
  versions|updates) candidates "$1"; exit $? ;;
  health) health; exit 0 ;;

@@ -28,19 +28,22 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
  const arr=names.map(name=>({name,version:'2','file-size':1024}));
- const data={info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081',versions:arr,
+ const data={info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.5.3 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.6.0 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const fs={exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'0.5.3')+' '+data.info;
+  if(cmd==='info') return 'batchpkg='+(data.live||'0.6.0')+' '+data.info;
   calls.push(args);
   if(cmd==='suggest') data.info='disk\n'+args.slice(1).join('\n');
   if(cmd==='destination') data.storage=op+' yes batchpkg-123456\n'+op+' /mnt/Disk One\n';
   if(cmd==='hold')data.info='disk\n'+op;
   if(cmd==='unhold')data.info='disk';
+  if(cmd==='localmeta')return {protected:op==='dnsmasq',packages:[{name:op,version:'1','installed-size':4096,depends:['liba'],'reverse-depends':['client']}]};
+  if(cmd==='repometa')return [{name:op,version:'1',repositories:['https://example.test/feed'],depends:['libb']}];
+  if(cmd==='preview'&&['fix','del'].includes(op))return '(1/1) '+(op==='fix'?'Reinstalling ':'Purging ')+pack[0]+' (1)\nBATCHPKG_STATUS=0\n';
   if(cmd==='download')return data.download;
   if(cmd==='preview')return 'Need to download 11 KiB of packages.\nAfter this operation, 0 B of additional disk space will be used.\n'+pack.map((n,i)=>'('+ (i+1)+'/'+pack.length+') '+(op==='add'?'Installing ':'Upgrading ')+n+' (1 -> 2)').join('\n')+'\nBATCHPKG_STATUS=0\n';
   if(['suggest','destination','check','selfupdate','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
@@ -102,22 +105,22 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  global.setTimeout=original;
  await click('История');await click('Настройки');await click('Проверить обновления');
  assert(contains('Новых версий нет.'));
- data.check='0.5.4 '+'b'.repeat(64)+' stable https';
+ data.check='0.6.1 '+'b'.repeat(64)+' stable https';
  await click('Проверить обновления');
  assert(!elements().some(n=>n.tag==='input'&&n.type==='text'));
  assert(contains('Проверка подписи не настроена'));
  await click('Обновить приложение');await click('Отмена');
  assert(!calls.some(x=>x[0]==='selfupdate'));
- await click('Обновить приложение');await click('Установить версию 0.5.4');
+ await click('Обновить приложение');await click('Установить версию 0.6.1');
  assert.equal(reloads,0);assert(contains('Ожидалась версия'));
  await click('Настройки');await click('Проверить обновления');
- data.live='0.5.4';
- await click('Обновить приложение');await click('Установить версию 0.5.4');
+ data.live='0.6.1';
+ await click('Обновить приложение');await click('Установить версию 0.6.1');
  assert.equal(reloads,1);delete data.live;await click('Настройки');
- assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.5.4','b'.repeat(64),'stable','https']);
- data.check='0.5.5 '+'c'.repeat(64)+' stable usign';
+ assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.6.1','b'.repeat(64),'stable','https']);
+ data.check='0.6.2 '+'c'.repeat(64)+' stable usign';
  await click('Проверить обновления');assert(contains('подпись usign'));
- data.check='0.5.5 bad stable https';await click('Проверить обновления');
+ data.check='0.6.2 bad stable https';await click('Проверить обновления');
  assert(!find('Обновить приложение'));
  assert.equal(storage.size,0);
  await click('Обновления');
@@ -173,5 +176,20 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  await pick('Раздел приложения',3);assert(checkbox('newpkg')&&cards().length);
  main.replaceChildren(view.render());await tick();await pick('Раздел приложения',1);
  assert.equal(cards().length,25);
+ const tap=async label=>{const el=checkbox(label);assert(el,label);el.click();await tick();};
+ await pick('Раздел приложения',0);
+ assert(contains('58 КиБ')&&contains('Индексы обновлены')&&contains('Последняя копия'));
+ await tap('Открыть · Сеть');assert.equal(checkbox('Категория').value,'2');
+ assert(checkbox('dnsmasq')&&!checkbox('test1'));
+ await tap('Подробнее · dnsmasq');assert(!find('План удаления')&&contains('заблокированы'));await click('Закрыть');
+ await tap('Открыть · Установлено');
+ await tap('Подробнее · test1');
+ assert(contains('liba')&&contains('libb')&&contains('client')&&contains('https://example.test/feed'));
+ await click('План удаления');assert(contains('Удалён'));await click('Отмена');
+ assert(!calls.some(x=>x[0]==='apply'&&x[1]==='del'));
+ resize(false);await tap('Подробнее · test1');await click('План переустановки');await click('Переустановить');
+ assert(calls.some(x=>x.join(' ')==='apply fix test1'));
+ await tap('Подробнее · test1');await click('План удаления');await click('Удалить');
+ assert(calls.some(x=>x.join(' ')==='apply del test1'));
  console.log('UI OK');
 })();

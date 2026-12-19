@@ -35,6 +35,12 @@
         ],
         "/usr/libexec/batchpkg storage": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg localmeta *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg repometa *": [
+          "exec"
         ]
       }
     },
