@@ -1,12 +1,13 @@
 const assert=require('node:assert/strict');
 class Element {
- constructor(tag){this.tag=tag;this.children=[]}
+ constructor(tag){this.tag=tag;this.value='';this.children=[]}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
  all(){return [this,...this.children.flatMap(n=>n instanceof Element?n.all():[])]}
  setAttribute(k,v){this[k]=v}
  addEventListener(k,v){this[k]=v}
 }
+let downloaded=false;Element.prototype.click=function(){if(this.tag==='a')downloaded=true;};
 const main=new Element('main'), dialog=new Element('aside');
 global.document={createTextNode:s=>s,createElement:t=>new Element(t),querySelector:t=>t==='aside'?dialog:main};
 global.window=global;
@@ -18,24 +19,57 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  el.append(...[children].flat()); return el};
  const modal=document.querySelector('aside');
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
- const arr=Array.from({length:58},(_,i)=>({name:['kmod-usb','dnsmasq','hostapd-common','luci-app-acme'][i]||'test'+i,version:'2'}));
- window.calls=[];
- const fs={exec_direct:async(path,args)=>{calls.push(args);return ({info:'disk',preview:'(1/1) Upgrading netifd (1 -> 2)\nBATCHPKG_STATUS=0\n',versions:arr,installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}]})[args[0]]||'ok\nBATCHPKG_STATUS=0\n'}};
- document.querySelector('main').append(new Function('view','E','fs','ui','L',code)({extend:x=>x},E,fs,ui,{hasViewPermission:()=>true}).render());
-const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function click(label){
- const b=[...main.all(),...dialog.all()].find(n=>n.tag==='button'&&n.children[0]===label);
- assert(b&&!b.disabled,label);b.click();await tick()
-}
-await tick()
- await click('Старая версия вне индекса (58)');
- await click('Без совпадения и обновлений (5)');
- await click('Выбрать найденные без ⚠');await click('→');await click('Проверить выбранные');assert(dialog.all().some(n=>n.children.some(v=>typeof v==='string'&&v.includes('Проверьте отдельно netifd'))));
+ const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
+ const arr=names.map(name=>({name,version:'2','file-size':1024}));
+ const data={info:'disk',stats:'26661716 1998416 6.12.112 4 stable 4081',versions:arr,
+ installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
+ updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
+ history:'ok',check:'0.4.0 abc',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ const calls=[];
+ const fs={exec_direct:async(path,args)=>{
+  const [cmd,op,...pack]=args;
+  calls.push(args);
+  if(cmd==='hold')data.info='disk\n'+op;
+  if(cmd==='unhold')data.info='disk';
+  if(cmd==='download')return data.download;
+  if(cmd==='preview')return 'Need to download 11 KiB of packages.\nAfter this operation, 0 B of additional disk space will be used.\n'+pack.map((n,i)=>'('+ (i+1)+'/'+pack.length+') '+(op==='add'?'Installing ':'Upgrading ')+n+' (1 -> 2)').join('\n')+'\nBATCHPKG_STATUS=0\n';
+  if(['check','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
+  assert(cmd in data,cmd);return data[cmd];
+ }};
+ const view=new Function('view','E','fs','ui','L',code)({extend:x=>x},E,fs,ui,{hasViewPermission:()=>true});
+ main.append(view.render());
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const elements=()=>[...dialog.all(),...main.all()];
+ function find(label){return elements().find(n=>n.tag==='button'&&n.children[0]===label);}
+ function checkbox(label){return elements().find(n=>n['aria-label']===label);}
+ function contains(text){return elements().some(n=>n.children.some(s=>typeof s==='string'&&s.includes(text)));}
+ async function click(label){
+  const b=find(label);assert(b&&!b.disabled,label);b.click();await tick();
+ }
+ await tick();
+ await click('Обзор');assert(contains('Старая версия вне индекса (58)'));assert(contains('Без совпадения и обновлений (5)'));
+ await click('Проверить сеть');await click('Обновления');
+ await click('Выбрать обычные');await click('→');await click('Проверить выбранные');
  const targets=calls.find(a=>a[0]==='preview');
- assert(targets.includes('luci-app-acme')&&!targets.includes('dnsmasq')&&!targets.includes('hostapd-common'));
- await click('Отмена');
- await click('Обновить все (58)');await click('Обновить');
- await click('Доступны к установке');const cb=main.all().find(n=>n.type==='checkbox');cb.checked=true;cb.onchange();await click('Проверить выбранные');await click('Установить');
- const c=calls.filter(x=>['preview','apply'].includes(x[0])).map(x=>[x[0],x[1],x.length-2,x.includes('kmod-usb')]);
- console.log(c); require('assert').deepStrictEqual(c,[['preview','upgrade',55,false],['preview','upgrade',58,true],['apply','upgrade',58,true],['preview','add',1,false],['apply','add',1,false]]);
+ assert.equal(targets.length-2,55);
+ assert(!targets.includes('luci-app-acme')&&!targets.includes('dnsmasq')&&!targets.includes('kmod-usb'));
+ assert(contains('11 KiB')&&contains('0 B'));
+ await click('Отмена');assert(!calls.some(a=>a[0]==='apply'));
+ await click('Обновить все (57)');await click('Отмена');
+ await click('Очистить выбор');
+ const q=checkbox('Поиск пакетов');q.value='luci-i18n';q.oninput();
+ const head=checkbox('Выбрать найденные без критических');head.checked=true;head.onchange();
+ await click('Проверить выбранные');await click('Обновить');
+ assert.deepEqual(calls.find(a=>a[0]==='apply'),['apply','upgrade','luci-i18n-acme-ru','luci-i18n-openvpn-ru']);
+ await click('Установленные');await click('Исключить');await click('Исключения');await click('Вернуть');
+ await click('Доступные');const cb=checkbox('newpkg');cb.checked=true;cb.onchange();await click('Проверить выбранные');await click('Установить');
+ assert(calls.some(a=>a.join(' ')==='apply add newpkg'));
+ await click('Резервные копии');await click('Создать копию');assert(!find('Скачать архив').disabled);
+ const original=global.setTimeout;
+ global.setTimeout=f=>{f();};
+ await click('Скачать архив');assert(downloaded);
+ global.setTimeout=original;
+ await click('История');await click('Настройки');await click('Проверить обновления');
+ assert(contains('Новых версий нет.'));
+ console.log('UI OK');
 })();

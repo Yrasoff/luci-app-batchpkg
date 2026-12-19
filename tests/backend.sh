@@ -3,10 +3,11 @@ set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export PATH="$d:$PATH" d
-sed -e "s|^state=.*|state=$d/state|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
+sed -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
 cat > "$d/apk" <<'MOCK'
 #!/bin/sh
 case "$1" in
+ info) exit 1 ;;
  --simulate)
     echo "After this operation, ${SIZE:-53} KiB of additional disk space will be used."
     echo "( 1/1) ${ACTION:-Upgrading} ${PKG:-app} (1 -> ${VERSION:-2})"
@@ -24,7 +25,7 @@ echo '#!/bin/sh
 echo "disk 65536 0 65536 0% /"' > "$d/df"
 echo '#!/bin/sh
 echo "${ABI:-$(uname -r)~test}"' > "$d/jsonfilter"
-for cmd in sleep ubus pidof ip iw;do echo '#!/bin/sh
+for cmd in sleep ubus pidof ip iw nslookup;do echo '#!/bin/sh
 exit 0' > "$d/$cmd"; done
 chmod +x "$d"/*
 check() {
@@ -59,3 +60,36 @@ check 0 preview add app
 RESULT=7 check 7 apply add app
 grep -q 'apply код=7' "$d/state/history"
 echo 'backend tests OK'
+SIZE=0 check 0 preview upgrade app
+grep -q 'Дополнительно по APK: 0 КиБ' <<END
+$out
+END
+check 2 settings 0 stable
+check 2 settings 4 other
+check 0 settings 64 development
+check 1 preview upgrade app
+check 0 settings 4 stable
+PKG=kmod-test check 1 preview upgrade app
+check 0 snapshot
+"$d/helper" download | tar -tzf - | grep -q helper
+cat > "$d/wget" <<'MOCK'
+#!/bin/sh
+case "$6" in
+ */channels/stable.txt) echo "$LATEST $HASH" > "$5" ;;
+ */batchpkg-*.sh) cp "$d/future" "$5" ;;
+ *) exit 1 ;;
+esac
+MOCK
+chmod +x "$d/wget"
+echo 'echo updated > "$d/done"' > "$d/future"
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.4.1
+check 0 check
+check 1 selfupdate 0.4.1 incorrect
+LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH"
+echo '#' >> "$d/future"
+check 1 selfupdate 0.4.1 "$HASH"
+test ! -f "$d/done"
+sed -i '$d' "$d/future"
+check 0 selfupdate 0.4.1 "$HASH"
+grep -q updated "$d/done"
+echo '0.4 tests OK'

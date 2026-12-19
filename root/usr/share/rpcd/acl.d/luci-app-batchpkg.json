@@ -29,6 +29,9 @@
         ],
         "/usr/libexec/batchpkg health": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg stats": [
+          "exec"
         ]
       }
     },
@@ -47,6 +50,21 @@
           "exec"
         ],
         "/usr/libexec/batchpkg unhold *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg snapshot": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg download": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg settings *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg check": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg selfupdate *": [
           "exec"
         ]
       }

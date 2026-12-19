@@ -4,6 +4,53 @@ umask 077
 state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
+version=0.4.0
+prefs=/etc/batchpkg.settings
+reserve=4
+channel=stable
+valid_settings() {
+ case "$1" in ''|0*|*[!0-9]*) return 1;; esac
+ [ "$1" -ge 4 ] && [ "$1" -le 4096 ] || return 1
+ case "$2" in stable|development) return 0;; *) return 1;; esac
+}
+if [ -f "$prefs" ] && read -r mb track < "$prefs" && valid_settings "$mb" "$track"; then
+ reserve=$mb
+ channel=$track
+fi
+preferences() {
+ [ "$#" = 2 ] && valid_settings "$@" || return 2
+ printf '%s %s\n' "$1" "$2" > "$prefs.new" && mv "$prefs.new" "$prefs"
+}
+is_newer() {
+ awk -v nextver="$1" -v now="$version" 'BEGIN{
+  split(nextver,a,"[.]"); split(now,b,"[.]")
+  for(i=1;i<=3;i++) if(a[i]+0!=b[i]+0) exit !(a[i]+0>b[i]+0)
+  exit 1
+ }'
+}
+fetch_release() {
+ base=https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/main
+ wget -q -T 15 -O "$state/channel" "$base/channels/$channel.txt" || { echo 'Не удалось получить сведения с GitHub'; return 1; }
+ read -r latest digest rest < "$state/channel" || return 1
+ echo "$latest" | grep -Eq '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$' && echo "$digest" | grep -Eq '^[0-9a-f]{64}$' && [ -z "$rest" ] || return 1
+}
+self_update() {
+ [ "$#" = 2 ] || return 2
+ fetch_release || return 1
+ [ "$1" = "$latest" ] && [ "$2" = "$digest" ] && is_newer "$latest" || { echo 'Версия или SHA-256 не совпадает. Проверьте обновления заново.'; return 1; }
+ if apk info --installed luci-app-batchpkg >/dev/null 2>&1; then echo 'Используйте APK для пакетной установки'; return 1; fi
+ file="$state/update.sh"
+ stage 'Загрузка установщика'
+ wget -q -T 30 -O "$file" "$base/batchpkg-$latest.sh" || return 1
+ actual=$(sha256sum "$file") || return 1
+ [ "${actual%% *}" = "$digest" ] && sh -n "$file" || { echo 'Повреждён установщик'; return 1; }
+ if [ -f /etc/batchpkg.pub ]; then
+   wget -q -T 15 -O "$file.sig" "$base/batchpkg-$latest.sh.sig" && usign -V -p /etc/batchpkg.pub -m "$file" -x "$file.sig" || { echo 'Не подтверждена подпись'; return 1; }
+ fi
+ backup || return 1
+ stage 'Обновление приложения'
+ (umask 022; exec sh "$file" 9>&-)
+}
 free_kb() { df -Pk "$1" | awk 'END{print $4}'; }
 stage() { echo "$*" > "$state/progress"; }
 history() {
@@ -35,6 +82,10 @@ check_plan() {
  }
  while read -r pkg; do
    valid "$pkg" || return 2
+   case "$pkg" in
+    kmod-*|*firmware*|base-files|libc|libgcc*|busybox|procd*|apk*|libubus*|libubox*|libuci|libuci[0-9]*|libustream*|libopenssl*|libmbedtls*|ucode|ubus|ubusd|ubox)
+     case " $* " in *" $pkg "*) ;; *) echo "Критическая зависимость $pkg требует ручного выбора"; return 1;; esac ;;
+   esac
    if held "$pkg"; then echo "Зависимость исключена: $pkg"; return 1; fi
  done < "$state/names"
  free=$(free_kb /)
@@ -42,12 +93,12 @@ check_plan() {
    for(i=1;i<=NF;i++) if($i=="of") {
      v=$(i-2); u=$(i-1)
      if(u=="MiB") v*=1024; else if(u=="GiB") v*=1048576; else if(u=="B") v/=1024; else if(u!="KiB") exit 1
-     print int(v)+1; exit
+     print int(v)+(v>int(v)); exit
    }
  } /disk space will be freed/ {print 0;exit}' "$state/simulation")
  echo "Свободно на /: $free КиБ. Дополнительно по APK: ${need:-неизвестно} КиБ."
  case "$free:$need" in *[!0-9:]*|:*|*:) echo 'Не удалось оценить место'; return 1;; esac
- [ "$free" -ge "$((need+4096))" ] || { echo 'Не хватает места с резервом 4 МиБ'; return 1; }
+ [ "$free" -ge "$((need+reserve*1024))" ] || { echo "Не хватает места с резервом $reserve МиБ"; return 1; }
 }
 kernel_guard() {
  if grep -Fxq kernel "$state/names"; then
@@ -83,7 +134,17 @@ health() {
    wifi='нет iw'
  fi
  if pidof dropbear >/dev/null || pidof sshd >/dev/null; then ssh=да; fi
- echo "LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh"
+ gateway=$(ip route show default 2>/dev/null | awk '$2=="via"{print $3;exit}')
+ gw='нет адреса'; dns='нет ответа'
+ if [ -n "$gateway" ]; then
+  gw='нет ответа'
+  if ping -c 1 -W 2 "$gateway" >/dev/null 2>&1; then gw=да; fi
+ fi
+ if ! command -v nslookup >/dev/null; then dns='нет nslookup'
+ elif command -v timeout >/dev/null; then
+  if timeout 5 nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
+ elif nslookup openwrt.org >/dev/null 2>&1; then dns=да; fi
+ echo "LAN активна: $lan · маршрут IPv4: $route · точек AP с каналом: $wifi · процесс SSH: $ssh · ответ шлюза: $gw · DNS openwrt.org: $dns"
 }
 transaction() {
  case "$1" in add|upgrade) op=$1; shift ;; *) return 2;; esac
@@ -97,7 +158,7 @@ transaction() {
  rc=$?
  cat "$state/simulation"
  [ "$rc" = 0 ] || return "$rc"
- check_plan && kernel_guard || return 1
+ check_plan "$@" && kernel_guard || return 1
  { printf '%s\n' "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
  if [ "$action" = preview ]; then
    mv "$state/request" "$state/confirmed"
@@ -123,21 +184,31 @@ transaction() {
 }
 run() {
  case "$action" in
+  settings) preferences "$@" ;;
+  snapshot) backup ;;
+  check) fetch_release && echo "$latest $digest" ;;
+  selfupdate) self_update "$@" ;;
   hold|unhold) toggle "$action" "$@" ;;
   refresh) stage 'Обновление репозиториев'; apk update ;;
   preview|apply) transaction "$@" ;;
  esac
 }
 case "$1" in
+ download) [ -s "$state/config.tar.gz" ] || exit 1; exec cat "$state/config.tar.gz" ;;
+ stats)
+   bytes=0
+   if [ -s "$state/config.tar.gz" ]; then bytes=$(wc -c < "$state/config.tar.gz"); fi
+   echo "$(free_kb /) $(free_kb /tmp) $(uname -r) $reserve $channel $bytes"
+   exit 0 ;;
  versions) exec apk query --fields name,version --format json --from repositories --available '*' ;;
  health) health; exit 0 ;;
- installed) exec apk query --fields name,version --format json --installed --from system '*' ;;
- updates) exec apk query --fields name,version --format json --upgradable --available '*' ;;
- catalog) exec apk query --fields name,version,description --format json --available '*' ;;
+ installed) exec apk query --fields name,version,installed-size,description --format json --installed --from system '*' ;;
+ updates) exec apk query --fields name,version,file-size,description --format json --upgradable --available '*' ;;
+ catalog) exec apk query --fields name,version,description,file-size --format json --available '*' ;;
  info) echo "Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
        [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
- refresh|preview|apply|hold|unhold) action=$1; shift ;;
+ refresh|preview|apply|hold|unhold|snapshot|settings|check|selfupdate) action=$1; shift ;;
  *) exit 2 ;;
 esac
 exec 9>"$state/lock"
@@ -146,6 +217,6 @@ run "$@" </dev/null 2>&1
 rc=$?
 stage 'Завершено'
 case "$action" in
- apply|refresh|hold|unhold) history "$action код=$rc $(printf '%s' "$*" | cut -c1-240)" ;;
+ apply|refresh|hold|unhold|snapshot|settings|selfupdate) history "$action код=$rc $(printf '%s' "$*" | cut -c1-240)" ;;
 esac
 printf '\nBATCHPKG_STATUS=%s\n' "$rc"

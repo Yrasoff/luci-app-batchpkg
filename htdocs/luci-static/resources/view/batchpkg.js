@@ -4,7 +4,6 @@
 'require ui';
 
 const helper = '/usr/libexec/batchpkg';
-const sensitive = /^(kernel$|kmod-|.*firmware|base-files|libc$|libgcc|busybox|procd|ubus|ubox|rpcd|apk|netifd|wpad|hostapd|wifi-|wireless-|firewall|nftables|dnsmasq|odhcp|dropbear|uhttpd|luci$|luci-base|luci-mod-|libiwinfo|libubus|libubox|libuci|libustream|ppp|ucode|.*mt76|.*mt79|.*rtw88)/;
 function txt(s) { return document.createTextNode(String(s)); }
 function button(label, fn, primary) {
  return E('button', { type:'button', 'class':'btn cbi-button ' + (primary ? 'cbi-button-action' : 'cbi-button-neutral'), click:fn }, [txt(label)]);
@@ -23,157 +22,330 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
+const VERSION='0.4.0';
+const groups=['Обычные','Интерфейс','Сеть','Критические'];
+const colors=['#22986e','#b29320','#de792e','#d75158'];
+const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
+function group(n) {
+ if (/^(kernel$|kmod-|.*firmware|base-files$|libc$|libgcc|busybox$|procd|apk|libubus|libubox|libuci($|[0-9])|libustream|libopenssl|libmbedtls|ucode$|ubus$|ubusd$|ubox$)/.test(n)) return 3;
+ if (/^luci-i18n-/.test(n)) return 0;
+ if (/^(luci-(proto-|app-(firewall|openvpn|network|wireguard|pbr|sqm|dns|https-dns|banip|adblock|passwall|zapret|podkop))|rpcd|netifd|wpad|hostapd|wifi-|wireless-|firewall|nft|iptables|dnsmasq|odhcp|dropbear|openssh|uhttpd|libiwinfo|ppp|openvpn|wireguard|uclient|libuclient|iproute|ip-full|.*mt76|.*mt79|.*rtw88|tachyon|zapret)/.test(n)) return 2;
+ return /^(luci|ucode-|cgi-io)/.test(n)?1:0;
+}
+function badge(n) {
+ const g=group(n);
+ return E('span',{style:'white-space:nowrap'},[E('span',{style:'color:'+colors[g]},[txt('● ')]),txt(groups[g])]);
+}
+function size(value) {
+ if (value==null||!Number.isFinite(+value)) return '—';
+ let i=0, n=+value;
+ while(n>=1024&&i<3){ n/=1024; i++; }
+ return n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+['Б','КиБ','МиБ','ГиБ'][i];
+}
+function select(items,value,change) {
+ const el=E('select',{class:'cbi-input-select'},items.map(([v,label])=>E('option',{value:String(v)},[txt(label)])));
+ el.value=String(value);
+ el.onchange=()=>change(el.value);
+ return el;
+}
+function table(headers,rows) {
+ const cell=(x,tag)=>E(tag,{class:tag,style:'vertical-align:middle;overflow-wrap:anywhere'},[typeof x==='string'?txt(x):x]);
+ return E('div',{style:'overflow:auto;max-height:65vh'},[E('table',{class:'table'},[
+  E('tr',{class:'tr'},headers.map(x=>cell(x,'th'))),
+  ...rows.map(row=>E('tr',{class:'tr'},row.map(x=>cell(x,'td'))))
+ ])]);
+}
+function block(s) {
+ return E('pre',{style:'white-space:pre-wrap;overflow:auto;max-height:30vh'},[txt(s)]);
+}
+function details(label,s) {
+ return E('details',{style:'margin:1em 0'},[E('summary',{style:'cursor:pointer'},[txt(label)]),block(s)]);
+}
+function cards(items) {
+ return E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value])=>
+  E('div',{style:'border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px'},[
+   E('div',{style:'opacity:.8'},[txt(label)]),E('strong',{style:'display:block;font-size:1.45em;margin-top:.25em'},[txt(value)])])));
+}
+function parsePlan(plan) {
+ const rows=[];
+ for(const line of plan.split('\n')) {
+  const match=/^\( *\d+\/\d+\) (Installing|Upgrading|Replacing|Reinstalling) ([^\s@]+)(?:@\S+)? \(([^)]+)\)/.exec(line);
+  if (!match) continue;
+  const versions=match[3].split(' -> ');
+  rows.push([match[2],versions.length===2?versions[0]:'—',versions[versions.length-1]]);
+ }
+ const down=/Need to download ([\d.]+ \w+) of packages/.exec(plan);
+ const delta=/After this operation, ([\d.]+ \w+) of (additional disk space will be used|disk space will be freed)/.exec(plan);
+ return {rows,download:down?down[1]:'нет данных',space:delta?(delta[2].startsWith('disk')?'−':'')+delta[1]:'нет данных'};
+}
+function newer(v) {
+ const a=v.split('.').map(Number), b=VERSION.split('.').map(Number);
+ for(let i=0;i<3;i++) if(a[i]!==b[i]) return a[i]>b[i];
+ return false;
+}
 return view.extend({
- handleSave:null, handleSaveApply:null, handleReset:null,
- render:function() {
-  const panel = E('div'), log = E('pre',{style:'white-space:pre-wrap;max-height:22em;overflow:auto'});
-  const root = E('div',{},[E('h2',{},'Пакеты группой · 0.3.1'),E('p',{},'Обновите списки репозиториев, выберите пакеты и проверьте план. ⚠ отмечает системные и сетевые пакеты. Проверяйте зависимости в плане APK.'),log,panel]);
-  const readonly = !L.hasViewPermission();
-  const read=key=>fs.exec_direct(helper,[key],'text');
-  let missing=[], outdated=[], held=new Set(), storage='';
-  async function settings() {
-   const lines=(await read('info')).trim().split('\n');
-   storage=lines.shift();
-   held=new Set(lines.filter(Boolean));
+ handleSave:null,handleSaveApply:null,handleReset:null,
+ render:function(){
+  const readonly=!L.hasViewPermission();
+  const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
+  const root=E('div',{},[E('h2',{},[txt('Пакеты группой · '+VERSION)]),header,nav,notice,panel]);
+  let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
+  let pageSize=50, missing=[], outdated=[], network='', last='', report='', versionInfo='';
+  const read=k=>fs.exec_direct(helper,[k],'text');
+  const action=(label,fn,primary=false,off=false)=>{
+   const b=button(label,fn,primary); b.disabled=readonly||off; return b;
+  };
+  function show(text,log='',error=false) {
+   notice.replaceChildren(E('p',{style:error?'color:#d75158;white-space:pre-wrap':'white-space:pre-wrap'},[txt(text)]));
+   if(log) notice.append(details('Подробности APK',log));
   }
-  function toggle(name,add) {
-   return task('Сохранение исключений',async()=>{
-    await execute([held.has(name)?'unhold':'hold',name]);
-    await settings(); draw(add);
-   });
-  }
-  let current, updates, catalog, busy=false;
-  async function reload() {
-   await settings();
-   const installed = await query('installed');
-   const newer = await query('updates');
-   const versions=await query('versions');
-   if (!versions.length && installed.length) throw Error('Нет версий в индексах. Нажмите «Обновить списки».');
-   const known=new Set(versions.map(p=>p.name+'='+p.version));
-   current = new Map(installed.map(p=>[p.name,p.version]));
-   updates = newer;
-   const candidates=new Set(newer.map(p=>p.name));
-   missing=[]; outdated=[];
-   for (const [name,version] of current) {
-    if (known.has(name+'='+version)) continue;
-    (candidates.has(name)?outdated:missing).push(name);
-   }
-   catalog = null;
-  }
-  async function task(message, fn) {
-   if (busy) return;
+  async function task(message,fn,progress=false) {
+   if(busy) return;
    busy=true;
-   const status=E('p',{'class':'spinning'},'Дождитесь завершения операции…');
-   ui.showModal(message,[status]);
-   const timer=setInterval(()=>read('progress').then(v=>{if(v) status.textContent=v;}).catch(()=>{}),1200);
+   const line=E('p',{class:'spinning'},[txt(message)]);
+   const meter=E('progress',{style:'width:100%'});
+   ui.showModal(message,[line,meter]);
+   const timer=progress?setInterval(()=>read('progress').then(v=>{
+    if(v.trim()&&v.trim()!=='Завершено') line.textContent=v;
+   }).catch(()=>{}),1200):null;
    let next;
    try { next=await fn(); }
-   catch(err) { log.textContent = message + ' — ' + err.message + '\n' + log.textContent; }
-   finally { clearInterval(timer); busy=false; ui.hideModal(); }
-   if (typeof next === 'function') next();
+   catch(err) { show(message+' — '+err.message,'',true); }
+   finally { if(timer) clearInterval(timer);busy=false;ui.hideModal(); }
+   if(typeof next==='function') {try {next();} catch(err){show(err.message,'',true);}}
   }
-  function refresh(sync) {
+  async function settings(){
+   const data=(await read('stats')).trim().split(/\s+/);
+   if(data.length!==6) throw Error('Проверьте версию серверной части и обновите страницу');
+   stats=data;
+   held=new Set((await read('info')).trim().split('\n').slice(1).filter(Boolean));
+  }
+  function indexed(arr) {
+   const m=new Map();
+   for(const p of arr) {
+    if(!m.has(p.name)) m.set(p.name,{...p,versions:new Set()});
+    const item=m.get(p.name);item.versions.add(p.version);
+    if(item.versions.size>1) item['file-size']=null;
+   }
+   return m;
+  }
+  async function reload(){
+   await settings();
+   const current=indexed(await query('installed'));
+   const up=indexed(await query('updates'));
+   const versions=await query('versions');
+   const known=new Set(versions.map(p=>p.name+'='+p.version));
+   installed=current;updates=up;catalog=null;missing=[];outdated=[];
+   for(const [name,p] of installed) if(!known.has(name+'='+p.version)) (up.has(name)?outdated:missing).push(name);
+   if(!versions.length) show('Индексы пусты. Обновите списки репозиториев.','',true);
+  }
+  function refresh(sync){
    task('Загрузка пакетов',async()=>{
-    if (sync) log.textContent = await execute(['refresh']);
+    if(sync) last=await execute(['refresh']);
+    show(sync?'Списки обновлены':'Списки перечитаны',sync?last:'');
     await reload();
-    draw(false);
+    if(tab===3) catalog=indexed(await query('catalog'));
+    draw();
+   },sync);
+  }
+  function toggle(n){
+   task('Исключения',async()=>{
+    await execute([held.has(n)?'unhold':'hold',n]); await settings();draw();
+    show(n+(held.has(n)?' добавлен в исключения':' возвращён в список')+'. Выбор сброшен.');
    });
   }
-  function preview(add,names) {
-   if (!names.length || readonly) return;
+  function diagnose(){
+   task('Проверка сети',async()=>{network=await read('health');show(network);});
+  }
+  async function download(){
+   const blob=await fs.exec_direct(helper,['download'],'blob');
+   if(!blob.size) throw Error('Нет архива');
+   const magic=new Uint8Array(await blob.slice(0,2).arrayBuffer());
+   if(magic[0]!==31||magic[1]!==139) throw Error('Получен неверный формат архива');
+   const url=URL.createObjectURL(blob);
+   const link=document.createElement('a');
+   link.href=url;link.download='batchpkg-'+Date.now()+'.tar.gz';link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  function snapshot(save){
+   task('Создание копии',async()=>{
+    await execute(['snapshot']);await settings();
+    if(save) await download();
+    show('Копия создана · '+size(stats[5]));if(tab===5) draw();
+   },true);
+  }
+  function preview(add,names){
+   if(!names.length||readonly) return;
    const args=[add?'add':'upgrade',...names];
    task('Проверка зависимостей',async()=>{
-    const plan=await execute(['preview',...args]);
-    const planned=plan.split('\n').map(line=>/^\( *\d+\/\d+\) \S+ ([^\s@]+)/.exec(line)).filter(Boolean).map(m=>m[1]);
-    const special=[...new Set([...names,...planned])].filter(n=>sensitive.test(n));
-    return ()=>ui.showModal('План изменений · ' + names.length,[
-     E('p',{},[txt('Выбраны ' + names.join(', '))]),
-     E('p',{},[txt('APK может изменить зависимости. Перед установкой будет создана копия настроек в /tmp/luci-batchpkg/config.tar.gz до перезагрузки. Скачайте важные настройки заранее. Возможна потеря доступа к роутеру. Автоотката нет.')]),
-     E('strong',{},[txt(special.length?'⚠ Проверьте отдельно ' + special.join(', '):'')]),
-     E('pre',{style:'white-space:pre-wrap;max-height:40vh;overflow:auto'},[txt(plan || 'APK не сообщил об изменениях')]),
-     bar(button('Отмена',()=>ui.hideModal()),button(add?'Установить':'Обновить',()=>{
-      ui.hideModal();
-      task('Применение пакетов',async()=>{
-       log.textContent='При разрыве связи проверьте состояние пакетов перед повтором.';
-       try { log.textContent=await execute(['apply',...args]); }
-       finally { await reload(); draw(false); }
-      });
+    const raw=await execute(['preview',...args]);
+    const plan=parsePlan(raw), chosen=new Set(names);
+    const extra=plan.rows.filter(([n])=>!chosen.has(n));
+    const risk=plan.rows.filter(([n])=>group(n)>=2).map(([n])=>n);
+    const count=/^\( *\d+\/(\d+)\)/m.exec(raw);
+    if(!count||plan.rows.length!==Number(count[1])) throw Error('План разобран не полностью. Установка остановлена.\n'+raw);
+    const skipped=names.filter(n=>!plan.rows.some(r=>r[0]===n));
+    function confirm(){
+     ui.showModal('План изменений · '+plan.rows.length,[
+      cards([['Выбрано',names.length],['Зависимости',extra.length],['Загрузка',plan.download],['Изменение места',plan.space],['Свободно',size(stats[0]*1024)]]),
+      E('p',{},[txt('APK проверил зависимости. Настройки сохранятся в /tmp перед установкой. Автоотката нет.')]),
+      E('strong',{},[txt(risk.length?'⚠ Возможна потеря доступа. Проверьте '+risk.join(', '):'')]),
+      E('p',{},[txt(skipped.length?'Без изменений по плану: '+skipped.join(', '):'')]),
+      table(['Пакет','Было','Будет','Категория'],plan.rows.map(([n,a,b])=>[n+(chosen.has(n)?'':' · зависимость'),a,b,badge(n)])),
+      details('Технический вывод APK',raw),
+      bar(button('Отмена',()=>ui.hideModal()),action('Создать и скачать копию',()=>{
+       ui.hideModal();task('Копирование',async()=>{await execute(['snapshot']);await download();return confirm;});
+      }),action(add?'Установить':'Обновить',()=>{
+       ui.hideModal();
+       task('Применение пакетов',async()=>{
+        show('Если связь прервётся, проверьте историю перед повтором.');
+        try {
+         last=await execute(['apply',...args]);
+         const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
+         network=checks.find(l=>l.startsWith('После:'))||'';
+         show(['APK завершил операцию. Изменений по плану: '+plan.rows.length,...checks].join('\n'),last);
+        } finally {tab=1;await reload();draw();}
+       },true);
+      },true))
+     ]);
+    }
+    return confirm;
+   },true);
+  }
+  function packages(){
+   const add=tab===3, list=tab===2||tab===4;
+   const source=tab===1?updates:add?catalog:installed;
+   const all=(tab===4?[...held]:[...source.keys()]).filter(n=>!add||!installed.has(n));
+   const selected=new Set();
+   const search=E('input',{type:'search',placeholder:'Название или описание','aria-label':'Поиск пакетов'});
+   const info=E('strong'), grid=E('div'), head=E('input',{type:'checkbox','aria-label':'Выбрать найденные без критических'});
+   let page=0, category=-1,filtered=[],key=0,asc=true;
+   const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],-1,v=>{category=+v;find();});
+   const per=select([25,50,100,0].map(v=>[v,v||'Все строки']),pageSize,v=>{pageSize=+v;page=0;renderPage();});
+   const prev=button('←',()=>{page--;renderPage();}), next=button('→',()=>{page++;renderPage();});
+   const review=action('Проверить выбранные',()=>preview(add,[...selected]),true);
+   const eligible=n=>!held.has(n)&&group(n)<3&&n!=='kernel';
+   const allowed=all.filter(eligible);
+   const every=action('Обновить все ('+allowed.length+')',()=>preview(false,allowed));
+   const bytes=n=>source.get(n)?.[list?'installed-size':'file-size'];
+   const available=n=>(add?catalog:updates).get(n);
+   const value=n=>[n,group(n),installed.get(n)?.version||'',available(n)?.version||'',bytes(n)??-1][key];
+   const collator=new Intl.Collator('ru',{numeric:true});
+   const pageCount=()=>pageSize?Math.max(1,Math.ceil(filtered.length/pageSize)):1;
+   function count(){
+    info.textContent='Найдено '+filtered.length+' из '+all.length+(list?'':' · Выбрано '+selected.size)+' · Стр. '+(page+1)+'/'+pageCount();
+    review.disabled=readonly||!selected.size;
+    every.disabled=readonly||!allowed.length||category!==-1||!!search.value.trim();
+    const pool=filtered.filter(eligible);
+    head.disabled=readonly||!pool.length||(add&&!search.value.trim()&&category===-1);
+    head.checked=!!pool.length&&pool.every(n=>selected.has(n));
+    head.indeterminate=!head.checked&&pool.some(n=>selected.has(n));
+   }
+   function choose(items,yes){
+    items.forEach(n=>{if(eligible(n)){if(yes) selected.add(n);else selected.delete(n);}});
+    renderPage();
+   }
+   head.onchange=()=>choose(filtered,head.checked);
+   function find(){
+    const q=search.value.toLowerCase().trim();
+    filtered=all.filter(n=>(category<0||group(n)===category)&&(!q||(n+' '+(source.get(n)?.description||'')).toLowerCase().includes(q)));
+    filtered.sort((a,b)=>(asc?1:-1)*collator.compare(value(a),value(b)));
+    page=0;renderPage();
+   }
+   function renderPage(){
+    count();prev.disabled=page===0;next.disabled=page+1>=pageCount();
+    const columns=add?[0,1,3,4]:[0,1,2,3,4];
+    const labels=['Пакет','Категория','Установлено','Доступно',list?'На диске':'Загрузка'];
+    const headers=columns.map(i=>button(labels[i]+(i===key?(asc?' ↑':' ↓'):''),()=>{
+     asc=key===i?!asc:true;key=i;find();
+    }));
+    if(!list) headers.unshift(head);
+    headers.push('Исключения');
+    const pageRows=pageSize?filtered.slice(page*pageSize,(page+1)*pageSize):filtered;
+    const rows=pageRows.map(n=>{
+     const title=E('span',{title:source.get(n)?.description||''},[txt(n)]);
+     const cells=[title,badge(n),installed.get(n)?.version||'—',[...(available(n)?.versions||[])].join(', ')||'—',size(bytes(n))];
+     const row=columns.map(i=>cells[i]);
+     if(!list){
+      const cb=E('input',{type:'checkbox','aria-label':n});
+      cb.disabled=readonly||held.has(n)||n==='kernel';
+      cb.checked=selected.has(n);
+      cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);count();};
+      row.unshift(cb);
+     }
+     row.push(action(held.has(n)?'Вернуть':'Исключить',()=>toggle(n)));
+     return row;
+    });
+    grid.replaceChildren(rows.length?table(headers,rows):E('p',{},[txt('В этом списке ничего нет. Проверьте фильтр и индексы.')]));
+   }
+   search.oninput=find;
+   panel.append(bar(search,filter,per));
+   if(!list){
+    const choices=bar(
+     action('Очистить выбор',()=>{selected.clear();renderPage();}),review);
+    if(!add) choices.append(action('Выбрать обычные',()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);}),every);
+    panel.append(choices,E('p',{},[txt((add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка в заголовке действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Выбор сохраняется при поиске.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.'))]));
+   }
+   panel.append(bar(prev,info,next),grid);
+   find();
+  }
+  function options(){
+   const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':'Резерв МиБ'});
+   const track=select([['stable','Stable'],['development','Development']],stats[4],()=>{});
+   panel.append(E('h3',{},[txt('Параметры APK')]),
+    bar(txt('Оставлять свободно, МиБ'),field,txt('Канал приложения'),track,action('Сохранить',()=>task('Настройки',async()=>{
+     await execute(['settings',field.value,track.value]);await settings();versionInfo='';draw();show('Настройки сохранены');
+    }),true)),
+    E('h3',{},[txt('luci-app-batchpkg · '+VERSION)]),
+    bar(E('a',{href:'https://github.com/Yrasoff/luci-app-batchpkg',target:'_blank',rel:'noopener'},[txt('Yrasoff/luci-app-batchpkg')]),
+     txt('Сохранённый канал: '+stats[4]),action('Проверить обновления',()=>task('Проверка GitHub',async()=>{
+      versionInfo=(await execute(['check'])).trim();draw();
+     }))));
+   if(!versionInfo) return;
+   const [latest,hash]=versionInfo.split(' ');
+   if(!newer(latest)){panel.append(E('p',{},[txt('Версия канала '+latest+'. Новых версий нет.')]));return;}
+   const digest=E('input',{type:'text',placeholder:'SHA-256 из доверенного источника',style:'width:100%',maxlength:64});
+   const update=action('Обновить приложение',()=>{
+    ui.showModal('Установить '+latest+'?',[
+     E('p',{},[txt('Будет запущен установщик из GitHub с правами root. Сохраните копию настроек. Сеанс LuCI может завершиться.')]),
+     bar(button('Отмена',()=>ui.hideModal()),action('Установить версию '+latest,()=>{
+      ui.hideModal();task('Обновление приложения',async()=>{
+       await execute(['selfupdate',latest,digest.value.trim().toLowerCase()]);
+       show('Войдите в LuCI заново и нажмите Ctrl+F5.');
+      },true);
      },true))
     ]);
+   },true,true);
+   digest.oninput=()=>{update.disabled=readonly||digest.value.trim().toLowerCase()!==hash;};
+   panel.append(E('p',{},[txt('Доступна '+latest+'. Введите независимо полученную SHA-256 установщика. Контрольная сумма из самого канала не подтверждает авторство файла.')]),digest,bar(update));
+  }
+  function open(i){
+   return task('Загрузка',async()=>{
+    if(i===3&&!catalog) catalog=indexed(await query('catalog'));
+    if(i===6) report=await read('history');
+    if([0,4,5,7].includes(i)) await settings();
+    tab=i;notice.replaceChildren();draw();
    });
   }
-  function draw(add) {
+  function draw(){
+   header.replaceChildren(cards([['Обновления',updates.size],['Установлено',installed.size],['Исключения',held.size],['Свободно на /',size(stats[0]*1024)]]),
+    bar(action('Обновить списки',()=>refresh(true),true),button('Перечитать',()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
+   nav.replaceChildren(bar(...tabs.map((label,i)=>button(label,()=>open(i),tab===i))));
    panel.replaceChildren();
-   const sync=button('Обновить списки',()=>refresh(true));
-   sync.disabled=readonly;
-   panel.append(bar(sync,button('Перечитать',()=>refresh(false)),
-    button('Обновления',()=>draw(false),!add),
-    button('Доступны к установке',()=>task('Загрузка каталога',async()=>{
-     if (!catalog) catalog=await query('catalog');
-     draw(true);
-    }),add)));
-   panel.append(bar(E('strong',{},[txt(storage)]),button('История',()=>task('История',async()=>{
-    log.textContent=(await read('history'))||'Операций пока нет';
-   }))));
-   if (held.size) {
-    const list=bar(txt('Исключены'));
-    held.forEach(n=>list.append(readonly?txt(n):button(n+' ×',()=>toggle(n,add))));
-    panel.append(list);
-   }
-   if (!current) return;
-   panel.append(bar(button('Проверить сеть',()=>task('Диагностика',async()=>{log.textContent=await read('health');})),
-    button('Старая версия вне индекса ('+outdated.length+')',()=>{
-     log.textContent='APK предлагает обновление. Установленной версии уже нет в индексе.\n'+outdated.sort().map(n=>n+' '+current.get(n)).join('\n');
-    }),
-    button('Без совпадения и обновлений ('+missing.length+')',()=>{
-     log.textContent='Проверьте источники. Возможны локальные сборки, неполные индексы или более новые установленные версии.\n'+missing.sort().map(n=>n+' '+current.get(n)).join('\n');
-    })));
-   const rows=new Map();
-   for (const p of (add?catalog:updates)) {
-    if (current.has(p.name)===add) continue;
-    if (!rows.has(p.name)) rows.set(p.name,{versions:new Set(),description:p.description||''});
-    rows.get(p.name).versions.add(p.version);
-   }
-   const all=Array.from(rows.keys()).sort(), selected=new Set();
-   const search=E('input',{type:'search',placeholder:'Название или описание'});
-   const info=E('strong'), grid=E('div',{style:'overflow:auto'});
-   const review=button('Проверить выбранные',()=>preview(add,[...selected]),true);
-   const allowed=all.filter(n=>!held.has(n));
-   const every=button('Обновить все ('+allowed.length+')',()=>preview(false,allowed));
-   every.disabled=readonly||!allowed.length;
-   let page=0, filtered=all;
-   const prev=button('←',()=>{page--; renderPage();});
-   const next=button('→',()=>{page++; renderPage();});
-   function count() {
-    info.textContent='Найдено '+filtered.length+' из '+all.length+' · Выбрано '+selected.size+' · Стр. '+(page+1)+'/'+Math.max(1,Math.ceil(filtered.length/50));
-    review.disabled=readonly||!selected.size;
-   }
-   function renderPage() {
-    count();
-    prev.disabled=!page;
-    next.disabled=(page+1)*50>=filtered.length;
-    const table=E('table',{'class':'table'},[E('tr',{'class':'tr'},['Выбор','Пакет',add?'Описание':'Установлено','Доступно','Исключения'].map(v=>E('th',{'class':'th'},[txt(v)])))]);
-    for (const name of filtered.slice(page*50,page*50+50)) {
-     const item=rows.get(name);
-     const cb=E('input',{type:'checkbox','aria-label':name});
-     cb.disabled=held.has(name)||readonly;
-     cb.checked=selected.has(name);
-     cb.onchange=()=>{if(cb.checked) selected.add(name); else selected.delete(name); count();};
-     table.append(E('tr',{'class':'tr'},[cb,txt((sensitive.test(name)?'⚠ ':'')+name),txt(add?item.description:current.get(name)),txt([...item.versions].join(', ')),readonly?txt(''):button(held.has(name)?'Вернуть':'Исключить',()=>toggle(name,add))].map(v=>E('td',{'class':'td'},[v]))));
-    }
-    grid.replaceChildren(filtered.length?table:E('p',{},'Список пуст. Проверьте фильтр и обновите списки репозиториев.'));
-   }
-   search.oninput=()=>{
-    const q=search.value.toLowerCase().trim();
-    filtered=all.filter(n=>(n+' '+rows.get(n).description).toLowerCase().includes(q));
-    page=0; every.disabled=readonly||!!q||!allowed.length; renderPage();
-   };
-   const actions=bar(search,button('Очистить выбор',()=>{selected.clear();renderPage();}),review);
-   if (!add) actions.append(button('Выбрать найденные без ⚠',()=>{selected.clear();filtered.forEach(n=>{if(!held.has(n)&&!sensitive.test(n)) selected.add(n);});renderPage();}),every);
-   panel.append(actions,bar(prev,info,next),grid);
-   renderPage();
+   if(tab===0){
+    panel.append(cards(groups.map((g,i)=>[g,[...updates.keys()].filter(n=>group(n)===i).length])),
+     bar(button('Проверить сеть',diagnose)),block(network||'Проверка сети ещё не выполнялась.'),
+     details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
+     details('Без совпадения и обновлений ('+missing.length+')',missing.join('\n')||'Нет'));
+   } else if(tab<=4) packages();
+   else if(tab===5) panel.append(E('h3',{},[txt('Последняя копия конфигурации')]),
+    E('p',{},[txt('Архив содержит пароли и ключи. Хранится в оперативной памяти до перезагрузки и заменяется при следующем сохранении. Архив не восстанавливает версии пакетов.')]),
+    bar(txt(+stats[5]?size(stats[5]):'Пока нет копии'),action('Создать копию',()=>snapshot(false),true),
+     action('Скачать архив',()=>task('Скачивание',download),false,!+stats[5])));
+   else if(tab===6) panel.append(bar(button('Обновить журнал',()=>open(6)),txt('Последние 40 записей до перезагрузки')),block(report||'Нет записей'),details('Последний вывод APK на странице',last||'Нет данных'));
+   else options();
   }
-  draw(false);
+  panel.append(action('Обновить списки',()=>refresh(true)),button('Перечитать',()=>refresh(false)));
   refresh(false);
   return root;
  }
