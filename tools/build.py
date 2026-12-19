@@ -28,11 +28,11 @@ rm -f /tmp/luci-indexcache*
 /etc/init.d/rpcd restart
 echo 'Готово. Войдите в LuCI заново и обновите страницу.'
 """
-(base/'batchpkg-0.4.1.sh').write_text(script, encoding='utf-8')
+(base/'batchpkg-0.5.0.sh').write_text(script, encoding='utf-8')
 from hashlib import sha256
 channels=base/'channels'
 channels.mkdir(exist_ok=True)
-installer=base/'batchpkg-0.4.1.sh'
+installer=base/'batchpkg-0.5.0.sh'
 installer.chmod(0o755)
 for name in ['stable','development']:
- (channels/(name+'.txt')).write_text('0.4.1 '+sha256(installer.read_bytes()).hexdigest()+'\n')
+ (channels/(name+'.txt')).write_text('0.5.0 '+sha256(installer.read_bytes()).hexdigest()+'\n')

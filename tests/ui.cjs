@@ -9,8 +9,11 @@ class Element {
 }
 let downloaded=false;Element.prototype.click=function(){if(this.tag==='a')downloaded=true;};
 const main=new Element('main'), dialog=new Element('aside');
-global.document={createTextNode:s=>s,createElement:t=>new Element(t),querySelector:t=>t==='aside'?dialog:main};
+global.document={createElementNS:(ns,t)=>new Element(t),createTextNode:s=>s,createElement:t=>new Element(t),querySelector:t=>t==='aside'?dialog:main};
 global.window=global;
+const storage=new Map();
+global.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+
 (async()=>{
 const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpkg.js','utf8');
  const E=(tag,attrs={},children=[])=>{
@@ -62,6 +65,10 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  assert.equal(calls.filter(a=>a[0]==='suggest').at(-1).length,5);
  await click('Обновления');
  const tip=elements().find(n=>n.role==='tooltip'),icon=checkbox('Описание категорий');
+ const svg=icon.children[0];
+ assert.equal(svg.tag,'svg');assert.equal(svg.width,svg.height);
+ assert.equal(svg.viewBox,'0 0 24 24');assert.equal(svg.children[0].tag,'circle');
+ assert.equal(svg.preserveAspectRatio,'xMidYMid meet');
  assert(tip.hidden);icon.onfocus();assert(!tip.hidden&&tip.children.length===4);
  icon.onkeydown({key:'Escape'});assert(tip.hidden);
  const wrap=elements().find(n=>n.children.includes(icon));wrap.onmouseenter();assert(!tip.hidden);wrap.onmouseleave();assert(tip.hidden);
@@ -90,5 +97,37 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  global.setTimeout=original;
  await click('История');await click('Настройки');await click('Проверить обновления');
  assert(contains('Новых версий нет.'));
+ assert.equal(storage.size,0);
+ await click('Обновления');
+ const type=value=>{const el=checkbox('Поиск пакетов');el.value=value;el.oninput();};
+ type('test1, DNSMASQ;test1 test2');
+ assert(checkbox('dnsmasq')&&checkbox('test1')&&checkbox('test2')&&!checkbox('test10'));
+ type('=test1');assert(checkbox('test1')&&!checkbox('test10'));
+ const input=checkbox('Поиск пакетов');input.setRangeText=v=>{input.value=v;};
+ input.onpaste({preventDefault(){},clipboardData:{getData:()=> 'test1\r\ndnsmasq'}});
+ const bulk=checkbox('Выбрать найденные без критических');bulk.checked=true;bulk.onchange();
+ assert(contains('Выбрано 2')&&contains('≈ 2 КиБ')&&contains('Обычные 1 · Сеть 1'));
+ type('=test1');assert(contains('Скрыто фильтром 1'));
+ await click('Проверить выбранные');assert(contains('Включены скрытые фильтром пакеты: 1'));
+ await click('Отмена');
+ await click('Только выбранные');assert(checkbox('test1')&&checkbox('dnsmasq')&&!checkbox('test2'));
+ await click('Доступные');assert(!checkbox('newpkg').checked);
+ const pkg=checkbox('newpkg');pkg.checked=true;pkg.onchange();
+ assert.equal(storage.size,2);
+ main.replaceChildren(view.render());await tick();
+ assert(checkbox('test1').checked&&checkbox('dnsmasq').checked);
+ await click('Доступные');assert(checkbox('newpkg').checked);
+ await click('Очистить выбор');
+ await click('Обновления');await click('Перечитать');assert(checkbox('test1').checked);
+ arr.find(p=>p.name==='test1').version='3';await click('Перечитать');
+ assert(!checkbox('test1').checked&&checkbox('dnsmasq').checked);
+ assert(contains('Сняты отметки'));
+ type('=dnsmasq');await click('Исключить');assert(!checkbox('dnsmasq'));assert.equal(storage.size,0);
+ await click('Исключения');await click('Вернуть');
+ const orig=window.localStorage;window.localStorage=null;
+ await click('Обновления');const a=checkbox('test2');a.checked=true;a.onchange();
+ assert(contains('Хранилище браузера недоступно'));
+ await click('Обзор');await click('Обновления');assert(checkbox('test2').checked);
+ window.localStorage=orig;
  console.log('UI OK');
 })();

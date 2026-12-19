@@ -22,7 +22,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.4.1';
+const VERSION='0.5.0';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -139,6 +139,41 @@ return view.extend({
    }
    return m;
   }
+  // The key is local to this LuCI origin, browser and account. Never store session IDs.
+  const keyPrefix='batchpkg.selection.v1.'+(L.env?.username||'default')+'.';
+  const fallback=new Map();
+  function selectionKey(add){return keyPrefix+(add?'add':'upgrade');}
+  function writeSelection(add,records){
+   const key=selectionKey(add);
+   fallback.set(key,records);
+   try {
+    if(records.length) window.localStorage.setItem(key,JSON.stringify(records));
+    else window.localStorage.removeItem(key);
+    return true;
+   } catch(e){return false;}
+  }
+  function readSelection(add){
+   const key=selectionKey(add);
+   if(fallback.has(key)) return fallback.get(key);
+   try {
+    const data=JSON.parse(window.localStorage.getItem(key)||'[]');
+    return Array.isArray(data)?data.filter(v=>Array.isArray(v)&&typeof v[0]==='string'):[];
+   } catch(e){return [];}
+  }
+  function fingerprint(add,n){
+   const p=(add?catalog:updates)?.get(n);
+   if(!p||held.has(n)||n==='kernel'||installed.has(n)===add) return null;
+   return JSON.stringify([installed.get(n)?.version||'',[...p.versions].sort()]);
+  }
+  function removeSelection(add,names){
+   const drop=new Set(names);
+   writeSelection(add,readSelection(add).filter(([n])=>!drop.has(n)));
+  }
+  function breakdown(names){
+   const totals=[0,0,0,0];
+   for(const n of names) totals[group(n)]++;
+   return groups.map((g,i)=>totals[i]?g+' '+totals[i]:'').filter(Boolean).join(' · ');
+  }
   async function reload(){
    await settings();
    const current=indexed(await query('installed'));
@@ -162,7 +197,8 @@ return view.extend({
   function toggle(n){
    task('Исключения',async()=>{
     await execute([held.has(n)?'unhold':'hold',n]); await reload();if(tab===3) catalog=indexed(await query('catalog'));draw();
-    show(n+(held.has(n)?' добавлен в исключения':' возвращён в список')+'. Выбор сброшен.');
+    if(held.has(n)){removeSelection(true,[n]);removeSelection(false,[n]);}
+    show(n+(held.has(n)?' добавлен в исключения':' возвращён в список')+'.');
    });
   }
   function diagnose(){
@@ -189,7 +225,7 @@ return view.extend({
     show(saved.trim()+' · '+size(stats[5]));if(tab===5) draw();
    },true);
   }
-  function preview(add,names){
+  function preview(add,names,hidden=0){
    if(!names.length||readonly) return;
    const args=[add?'add':'upgrade',...names];
    task('Проверка зависимостей',async()=>{
@@ -203,6 +239,8 @@ return view.extend({
     function confirm(){
      ui.showModal('План изменений · '+plan.rows.length,[
       cards([['Выбрано',names.length],['Зависимости',extra.length],['Загрузка',plan.download],['Изменение места',plan.space],['Свободно',size(stats[0]*1024)]]),
+      E('p',{},[txt('По плану с зависимостями · '+breakdown(plan.rows.map(r=>r[0])))]),
+      E('strong',{},[txt(hidden?'Включены скрытые фильтром пакеты: '+hidden+'.':'')]),
       E('p',{},[txt('APK проверил зависимости. Копия перед установкой: '+locationText()+'. Автоотката нет.')]),
       E('strong',{},[txt(risk.length?'⚠ Возможна потеря доступа. Проверьте '+risk.join(', '):'')]),
       E('p',{},[txt(skipped.length?'Без изменений по плану: '+skipped.join(', '):'')]),
@@ -216,6 +254,7 @@ return view.extend({
         show('Если связь прервётся, проверьте историю перед повтором.');
         try {
          last=await execute(['apply',...args]);
+         removeSelection(add,names);
          const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
          network=checks.find(l=>l.startsWith('После:'))||'';
          show(['APK завершил операцию. Изменений по плану: '+plan.rows.length,...checks].join('\n'),last);
@@ -235,8 +274,19 @@ return view.extend({
     'Критические — основа системы, драйверы и ключевые библиотеки. Выбираются вручную, замена ядра заблокирована.'
    ];
    const tip=E('span',{id:'batchpkg-tip',role:'tooltip',style:'position:absolute;z-index:1000;top:calc(100% + 6px);right:0;width:min(24rem,78vw);padding:.9rem 1rem;border-radius:.6rem;background:#202529;color:#f4f6f7;box-shadow:0 6px 22px #0005;font-size:13px;line-height:1.55;white-space:normal;text-align:left'},help.map(s=>E('span',{style:'display:block;margin:.4em 0'},[txt(s)])));
-   const icon=E('button',{type:'button','aria-label':'Описание категорий','aria-describedby':'batchpkg-tip',style:'display:inline-flex;align-items:center;justify-content:center;cursor:help;border:1px solid currentColor;border-radius:50%;width:1.6em;height:1.6em;min-width:0;padding:0;background:transparent;color:inherit;font:bold 14px Georgia,serif'},[txt('i')]);
-   const wrapper=E('span',{style:'position:relative;display:inline-flex;align-items:center'},[icon,tip]);
+   function shape(tag,attrs){
+    const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+    return node;
+   }
+   const mark=shape('svg',{viewBox:'0 0 24 24',width:22,height:22,preserveAspectRatio:'xMidYMid meet',
+    'aria-hidden':'true',style:'display:block;flex:none;width:22px!important;height:22px!important;pointer-events:none'});
+   mark.append(shape('circle',{cx:12,cy:12,r:10,fill:'none',stroke:'currentColor','stroke-width':1.7}),
+    shape('circle',{cx:12,cy:7.6,r:1.35,fill:'currentColor'}),
+    shape('path',{d:'M12 11v6',fill:'none',stroke:'currentColor','stroke-width':2.2,'stroke-linecap':'round'}));
+   const icon=E('button',{type:'button','aria-label':'Описание категорий','aria-describedby':'batchpkg-tip',
+    style:'all:unset;display:inline-grid!important;place-items:center;cursor:help;box-sizing:border-box!important;width:32px!important;height:32px!important;min-width:32px!important;min-height:32px!important;padding:0!important;border:none!important;background:transparent!important;outline:revert;color:inherit'},[mark]);
+   const wrapper=E('span',{style:'position:relative;display:inline-flex;flex:0 0 32px;align-items:center'},[icon,tip]);
    function visible(on){
     tip.hidden=!on;
     if(on&&icon.getBoundingClientRect){
@@ -258,7 +308,7 @@ return view.extend({
     if(!chosen.size) return;
     ui.hideModal();
     task('Исключения',async()=>{
-     await execute(['suggest',...chosen]);
+     await execute(['suggest',...chosen]);removeSelection(false,chosen);removeSelection(true,chosen);
      await reload();draw();show('Добавлено в исключения: '+chosen.size+'. Вернуть пакеты можно на вкладке «Исключения».');
     });
    },true,true);
@@ -294,14 +344,36 @@ return view.extend({
    const add=tab===3, list=tab===2||tab===4;
    const source=tab===1?updates:add?catalog:installed;
    const all=(tab===4?[...held]:[...source.keys()]).filter(n=>!add||!installed.has(n));
-   const selected=new Set();
-   const search=E('input',{type:'search',placeholder:'Название или описание','aria-label':'Поиск пакетов'});
+   const saved=list?[]:readSelection(add);
+   const selected=new Set(saved.filter(([n,v])=>v!=null&&v===fingerprint(add,n)).map(([n])=>n));
+   const stale=saved.length-selected.size;
+   const summary=E('div',{'aria-live':'polite'});
+   let persistent=true, only=false;
+   function save(){
+    if(!list&&!readonly) persistent=writeSelection(add,[...selected].map(n=>[n,fingerprint(add,n)]));
+   }
+   if(stale) save();
+   const search=E('input',{type:'search',placeholder:'Имя, список имён или описание','aria-label':'Поиск пакетов'});
+   search.onpaste=e=>{
+    const v=e.clipboardData?.getData('text');
+    if(v&&/[\r\n]/.test(v)){
+     e.preventDefault();
+     search.setRangeText(v.trim().replace(/[\r\n]+/g,', '),search.selectionStart,search.selectionEnd,'end');
+     find();
+    }
+   };
    const info=E('strong'), grid=E('div'), head=E('input',{type:'checkbox','aria-label':'Выбрать найденные без критических'});
    let page=0, category=-1,filtered=[],key=0,asc=true;
    const filter=select([[-1,'Все категории'],...groups.map((g,i)=>[i,g])],-1,v=>{category=+v;find();});
    const per=select([25,50,100,0].map(v=>[v,v||'Все строки']),pageSize,v=>{pageSize=+v;page=0;renderPage();});
    const prev=button('←',()=>{page--;renderPage();}), next=button('→',()=>{page++;renderPage();});
-   const review=action('Проверить выбранные',()=>preview(add,[...selected]),true);
+   const hiddenCount=()=>selected.size-filtered.reduce((sum,n)=>sum+Number(selected.has(n)),0);
+   const review=action('Проверить выбранные',()=>preview(add,[...selected],hiddenCount()),true);
+   const selectedOnly=button('Только выбранные',()=>{
+    only=!only;
+    if(only){search.value='';filter.value='-1';category=-1;}
+    find();
+   });
    const eligible=n=>!held.has(n)&&group(n)<3&&n!=='kernel';
    const allowed=all.filter(eligible);
    const every=action('Обновить все ('+allowed.length+')',()=>preview(false,allowed));
@@ -313,20 +385,53 @@ return view.extend({
    function count(){
     info.textContent='Найдено '+filtered.length+' из '+all.length+(list?'':' · Выбрано '+selected.size)+' · Стр. '+(page+1)+'/'+pageCount();
     review.disabled=readonly||!selected.size;
-    every.disabled=readonly||!allowed.length||category!==-1||!!search.value.trim();
+    if(!list){
+     selectedOnly.disabled=!only&&!selected.size;
+     selectedOnly.textContent=only?'Показать все':'Только выбранные';
+     selectedOnly.setAttribute('aria-pressed',String(only));
+     const names=[...selected];
+     let total=0,unknown=0;
+     for(const n of names){const b=bytes(n);if(b==null||!Number.isFinite(+b)) unknown++;else total+=Number(b);}
+     const caption=selected.size?'Выбрано '+selected.size+' · Скрыто фильтром '+hiddenCount()+' · Загрузка без зависимостей ≈ '+size(total)+(unknown?' + нет размера для '+unknown:''):'';
+     const lines=[];
+     if(caption) lines.push(E('strong',{},[txt(caption)]),E('div',{},[txt(breakdown(names))]));
+     if(!persistent) lines.push(txt('Хранилище браузера недоступно. Выбор сохранится до перезагрузки страницы.'));
+     summary.replaceChildren(...lines);
+    }
+    every.disabled=readonly||only||!allowed.length||category!==-1||!!search.value.trim();
     const pool=filtered.filter(eligible);
-    head.disabled=readonly||!pool.length||(add&&!search.value.trim()&&category===-1);
+    head.disabled=readonly||!pool.length||(add&&!only&&!search.value.trim()&&category===-1);
     head.checked=!!pool.length&&pool.every(n=>selected.has(n));
     head.indeterminate=!head.checked&&pool.some(n=>selected.has(n));
    }
    function choose(items,yes){
     items.forEach(n=>{if(eligible(n)){if(yes) selected.add(n);else selected.delete(n);}});
-    renderPage();
+    changed();
+   }
+   function changed(){
+    save();
+    if(only) find();else renderPage();
    }
    head.onchange=()=>choose(filtered,head.checked);
    function find(){
     const q=search.value.toLowerCase().trim();
-    filtered=all.filter(n=>(category<0||group(n)===category)&&(!q||(n+' '+(source.get(n)?.description||'')).toLowerCase().includes(q)));
+    const phrase=q.length>1&&q.startsWith('"')&&q.endsWith('"');
+    const words=phrase?[q.slice(1,-1)]:[...new Set(q.split(/[\s,;]+/).filter(Boolean))];
+    const multi=words.length>1;
+    const exact=new Set(), parts=[];
+    for(const word of words){
+     if(word.startsWith('=')) exact.add(word.slice(1));
+     else if(multi&&source.has(word)) exact.add(word);
+     else parts.push(word);
+    }
+    filtered=all.filter(n=>{
+     if((only&&!selected.has(n))||(category>=0&&group(n)!==category)) return false;
+     const name=n.toLowerCase();
+     if(!q||exact.has(name)) return true;
+     if(!words.length) return false;
+     const haystack=multi?name:name+' '+(source.get(n)?.description||'').toLowerCase();
+     return parts.some(part=>haystack.includes(part));
+    });
     filtered.sort((a,b)=>(asc?1:-1)*collator.compare(value(a),value(b)));
     page=0;renderPage();
    }
@@ -348,7 +453,7 @@ return view.extend({
       const cb=E('input',{type:'checkbox','aria-label':n});
       cb.disabled=readonly||held.has(n)||n==='kernel';
       cb.checked=selected.has(n);
-      cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);count();};
+      cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);save();if(only) find();else count();};
       row.unshift(cb);
      }
      row.push(action(held.has(n)?'Вернуть':'Исключить',()=>toggle(n)));
@@ -358,12 +463,14 @@ return view.extend({
    }
    search.oninput=find;
    panel.append(bar(search,filter,categoryHint(),per));
+   panel.append(E('small',{},[txt('Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.')]));
+   if(stale) panel.append(E('p',{},[txt('Сняты отметки для пакетов с изменившейся версией или доступностью: '+stale)]));
    if(tab===1) offer();
    if(!list){
     const choices=bar(
-     action('Очистить выбор',()=>{selected.clear();renderPage();}),review);
+     selectedOnly,action('Очистить выбор',()=>{selected.clear();only=false;changed();}),review);
     if(!add) choices.append(action('Выбрать обычные',()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);}),every);
-    panel.append(choices,E('p',{},[txt((add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка в заголовке действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Выбор сохраняется при поиске.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.'))]));
+    panel.append(choices,summary,E('p',{},[txt((add?'Для общего выбора в каталоге задайте фильтр. ':'')+'Галочка в заголовке действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.'+(add?'':' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.'))]));
    }
    panel.append(bar(prev,info,next),grid);
    find();

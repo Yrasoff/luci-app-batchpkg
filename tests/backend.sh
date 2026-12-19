@@ -83,15 +83,15 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.4.2
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.5.1
 check 0 check
-check 1 selfupdate 0.4.2 incorrect
+check 1 selfupdate 0.5.1 incorrect
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH"
 echo '#' >> "$d/future"
-check 1 selfupdate 0.4.2 "$HASH"
+check 1 selfupdate 0.5.1 "$HASH"
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.4.2 "$HASH"
+check 0 selfupdate 0.5.1 "$HASH"
 grep -q updated "$d/done"
 echo '0.4 tests OK'
 check 2 suggest extra0 '../bad'
