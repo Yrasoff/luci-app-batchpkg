@@ -3,7 +3,7 @@ set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export PATH="$d:$PATH" d
-sed -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
+sed -e "s|^admin_key=.*|admin_key=$d/admin.pub|" -e "s|^release_key=.*|release_key=$d/release.pub|" -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
 cat > "$d/apk" <<'MOCK'
 #!/bin/sh
 case "$1" in
@@ -77,23 +77,44 @@ cat > "$d/wget" <<'MOCK'
 #!/bin/sh
 case "$6" in
  */channels/stable.txt) echo "$LATEST $HASH" > "$5" ;;
+ */batchpkg-*.sh.sig) [ -f "$d/mock.sig" ] && cp "$d/mock.sig" "$5" || exit 1 ;;
  */batchpkg-*.sh) cp "$d/future" "$5" ;;
  *) exit 1 ;;
 esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.5.1
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.5.2
 check 0 check
-check 1 selfupdate 0.5.1 incorrect
-LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH"
+echo "$out" | grep -q '^0.5.2 .* stable https$'
+check 1 selfupdate 0.5.2 "$HASH" development https
+check 1 selfupdate 0.5.2 "$HASH" stable usign
+check 1 selfupdate 0.5.2 incorrect stable https
+LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH" stable https
 echo '#' >> "$d/future"
-check 1 selfupdate 0.5.1 "$HASH"
+check 1 selfupdate 0.5.2 "$HASH" stable https
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.5.1 "$HASH"
+check 0 selfupdate 0.5.2 "$HASH" stable https
 grep -q updated "$d/done"
-echo '0.4 tests OK'
+rm "$d/done"
+echo test > "$d/release.pub"
+cat > "$d/usign" <<'MOCK'
+#!/bin/sh
+[ "$1" = -V ] && [ "$3" = "$d/release.pub" ] && [ "$(cat "$7")" = verified ]
+MOCK
+chmod +x "$d/usign"
+check 0 check
+echo "$out" | grep -q '^0.5.2 .* stable usign$'
+check 1 selfupdate 0.5.2 "$HASH" stable https
+check 1 selfupdate 0.5.2 "$HASH" stable usign
+echo invalid > "$d/mock.sig"
+check 1 selfupdate 0.5.2 "$HASH" stable usign
+test ! -f "$d/done"
+echo verified > "$d/mock.sig"
+check 0 selfupdate 0.5.2 "$HASH" stable usign
+grep -q updated "$d/done"
+echo 'update tests OK'
 check 2 suggest extra0 '../bad'
 check 0 suggest extra0 extra1
 "$d/helper" updates

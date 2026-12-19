@@ -1,8 +1,17 @@
 from pathlib import Path
-import json
+import json, os, subprocess
 base=Path(__file__).resolve().parents[1]
 files={('/www/'+str(p.relative_to(base/'htdocs')) if 'htdocs' in p.parts else '/'+str(p.relative_to(base/'root'))):p for part in ['root','htdocs'] for p in sorted((base/part).rglob('*')) if p.name!='Makefile' and p.is_file() and p.suffix in ('.js','.json','')}
 assert len(files)==4
+pub=base/'root/usr/share/batchpkg/release.pub'
+secret=os.environ.get('BATCHPKG_SIGN_KEY')
+if pub.exists() or secret:
+ if not (pub.is_file() and secret):
+  raise SystemExit('Provide both root/usr/share/batchpkg/release.pub and BATCHPKG_SIGN_KEY')
+ key=Path(secret).resolve()
+ if base in key.parents or not key.is_file():
+  raise SystemExit('Keep the signing key outside the source tree')
+ files['/usr/share/batchpkg/release.pub']=pub
 script="""#!/bin/sh
 set -eu
 [ "$(id -u)" = 0 ] && [ -f /etc/openwrt_release ] && [ -d /www/luci-static/resources ] || { echo 'Нужны OpenWrt, LuCI и права root'; exit 1; }
@@ -28,11 +37,17 @@ rm -f /tmp/luci-indexcache*
 /etc/init.d/rpcd restart
 echo 'Готово. Войдите в LuCI заново и обновите страницу.'
 """
-(base/'batchpkg-0.5.0.sh').write_text(script, encoding='utf-8')
+(base/'batchpkg-0.5.1.sh').write_text(script, encoding='utf-8')
 from hashlib import sha256
 channels=base/'channels'
 channels.mkdir(exist_ok=True)
-installer=base/'batchpkg-0.5.0.sh'
+installer=base/'batchpkg-0.5.1.sh'
 installer.chmod(0o755)
+if secret:
+ sig=str(installer)+'.sig'
+ subprocess.run(['usign','-S','-m',str(installer),'-s',str(key),'-x',sig],check=True)
+ subprocess.run(['usign','-V','-m',str(installer),'-p',str(pub),'-x',sig],check=True)
+elif Path(str(installer)+'.sig').exists():
+ raise SystemExit('Stale signature for unsigned release')
 for name in ['stable','development']:
- (channels/(name+'.txt')).write_text('0.5.0 '+sha256(installer.read_bytes()).hexdigest()+'\n')
+ (channels/(name+'.txt')).write_text('0.5.1 '+sha256(installer.read_bytes()).hexdigest()+'\n')

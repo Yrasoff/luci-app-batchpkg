@@ -27,7 +27,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const data={info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.4.0 abc',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.5.1 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const fs={exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
@@ -38,7 +38,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
   if(cmd==='unhold')data.info='disk';
   if(cmd==='download')return data.download;
   if(cmd==='preview')return 'Need to download 11 KiB of packages.\nAfter this operation, 0 B of additional disk space will be used.\n'+pack.map((n,i)=>'('+ (i+1)+'/'+pack.length+') '+(op==='add'?'Installing ':'Upgrading ')+n+' (1 -> 2)').join('\n')+'\nBATCHPKG_STATUS=0\n';
-  if(['suggest','destination','check','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
+  if(['suggest','destination','check','selfupdate','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
   assert(cmd in data,cmd);return data[cmd];
  }};
  const view=new Function('view','E','fs','ui','L',code)({extend:x=>x},E,fs,ui,{hasViewPermission:()=>true});
@@ -97,6 +97,18 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  global.setTimeout=original;
  await click('История');await click('Настройки');await click('Проверить обновления');
  assert(contains('Новых версий нет.'));
+ data.check='0.5.2 '+'b'.repeat(64)+' stable https';
+ await click('Проверить обновления');
+ assert(!elements().some(n=>n.tag==='input'&&n.type==='text'));
+ assert(contains('Проверка подписи не настроена'));
+ await click('Обновить приложение');await click('Отмена');
+ assert(!calls.some(x=>x[0]==='selfupdate'));
+ await click('Обновить приложение');await click('Установить версию 0.5.2');
+ assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.5.2','b'.repeat(64),'stable','https']);
+ data.check='0.5.3 '+'c'.repeat(64)+' stable usign';
+ await click('Проверить обновления');assert(contains('подпись usign'));
+ data.check='0.5.3 bad stable https';await click('Проверить обновления');
+ assert(!find('Обновить приложение'));
  assert.equal(storage.size,0);
  await click('Обновления');
  const type=value=>{const el=checkbox('Поиск пакетов');el.value=value;el.oninput();};

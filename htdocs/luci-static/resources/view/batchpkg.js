@@ -22,7 +22,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.5.0';
+const VERSION='0.5.1';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -486,25 +486,30 @@ return view.extend({
     E('h3',{},[txt('luci-app-batchpkg · '+VERSION)]),
     bar(E('a',{href:'https://github.com/Yrasoff/luci-app-batchpkg',target:'_blank',rel:'noopener'},[txt('Yrasoff/luci-app-batchpkg')]),
      txt('Сохранённый канал: '+stats[4]),action('Проверить обновления',()=>task('Проверка GitHub',async()=>{
-      versionInfo=(await execute(['check'])).trim();draw();
+      versionInfo='';draw();
+      const info=(await execute(['check'])).trim();
+      if(!/^\d+\.\d+\.\d+ [a-f0-9]{64} (stable|development) (https|usign)$/.test(info)) throw Error('Некорректный ответ проверки. Обновите страницу через Ctrl+F5.');
+      versionInfo=info;notice.replaceChildren();draw();
      }))));
    if(!versionInfo) return;
-   const [latest,hash]=versionInfo.split(' ');
+   const [latest,hash,channel,mode]=versionInfo.split(' ');
    if(!newer(latest)){panel.append(E('p',{},[txt('Версия канала '+latest+'. Новых версий нет.')]));return;}
-   const digest=E('input',{type:'text',placeholder:'SHA-256 из доверенного источника',style:'width:100%',maxlength:64});
+   const trust=mode==='usign'?'Роутер проверит SHA-256 и подпись usign по установленному ключу.':
+    'Установщик и SHA-256 поступают из одного репозитория GitHub. Проверка подписи не настроена.';
    const update=action('Обновить приложение',()=>{
     ui.showModal('Установить '+latest+'?',[
-     E('p',{},[txt('Будет запущен установщик из GitHub с правами root. Сохраните копию настроек. Сеанс LuCI может завершиться.')]),
+     E('p',{},[txt('Источник — Yrasoff/luci-app-batchpkg · '+channel+'. '+trust)]),
+     E('p',{},[txt('После проверки роутер сохранит копию настроек и запустит установщик с правами root. Сеанс LuCI может завершиться.')]),
      bar(button('Отмена',()=>ui.hideModal()),action('Установить версию '+latest,()=>{
       ui.hideModal();task('Обновление приложения',async()=>{
-       await execute(['selfupdate',latest,digest.value.trim().toLowerCase()]);
+       await execute(['selfupdate',latest,hash,channel,mode]);
+       versionInfo='';draw();
        show('Войдите в LuCI заново и нажмите Ctrl+F5.');
       },true);
      },true))
     ]);
-   },true,true);
-   digest.oninput=()=>{update.disabled=readonly||digest.value.trim().toLowerCase()!==hash;};
-   panel.append(E('p',{},[txt('Доступна '+latest+'. Введите независимо полученную SHA-256 установщика. Контрольная сумма из самого канала не подтверждает авторство файла.')]),digest,bar(update));
+   },true);
+   panel.append(E('p',{},[txt('Доступна версия '+latest+'. '+trust)]),bar(update),details('SHA-256 установщика',hash));
   }
   function open(i){
    return task('Загрузка',async()=>{
