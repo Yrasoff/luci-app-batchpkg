@@ -29,8 +29,9 @@ def upgrade(old):
             (root / directory).mkdir(parents=True)
         (root / 'etc/openwrt_release').touch()
         (root / 'etc/batchpkg.excludes').write_text('keep-me\n')
-        mock(root, 'usr/bin/apk', 'test "$1" != info')
-        mock(root, 'usr/bin/jsonfilter', 'exit 0')
+        mock(root, 'usr/bin/apk', '''test "$1" != info || exit 1
+echo '[{"name":"busybox","version":"1"}]' ''')
+        mock(root, 'usr/bin/jsonfilter', 'grep -q busybox "$2" && echo busybox')
         mock(root, 'etc/init.d/rpcd', 'exit 0')
         mock(root, 'usr/bin/sysupgrade', 'tar -czf - -C "$ROOT/etc" openwrt_release')
         mock(root, 'usr/bin/wget', '''
@@ -51,11 +52,13 @@ esac''')
         cached = (view / 'batchpkg.js').read_text()
         assert f"const VERSION='{old}'" in cached
         args = [helper,'selfupdate',version,digest]
-        if old in ('0.5.1','0.5.2','0.5.3','0.6.0'):
+        if old in ('0.5.1','0.5.2','0.5.3','0.6.0','0.7.0'):
             args.extend(['stable','https'])
         result = subprocess.check_output(args, env=env, text=True)
         assert 'BATCHPKG_STATUS=0' in result, result
         assert f'version={version}\n' in helper.read_text()
+        if old=='0.7.0':
+            assert json.loads((root / 'tmp/luci-batchpkg/config.tar.gz.json').read_text())[0]['name']=='busybox'
         menu = json.loads((root / 'usr/share/luci/menu.d/luci-app-batchpkg.json').read_text())
         module = menu['admin/system/batchpkg']['action']['path']
         assert module == 'batchpkg_v'+version.replace('.','_')
@@ -63,5 +66,5 @@ esac''')
         assert (root / 'etc/batchpkg.excludes').read_text() == 'keep-me\n'
         print(old,'->',version,'OK')
 
-for v in ('0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0'):
+for v in ('0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0','0.7.0'):
     upgrade(v)

@@ -27,7 +27,12 @@ set -eu
 [ "$(id -u)" = 0 ] && [ -f /etc/openwrt_release ] && [ -d /www/luci-static/resources ] || { echo 'Нужны OpenWrt, LuCI и права root'; exit 1; }
 case "${1:-install}" in
 remove)
- if [ -x /usr/libexec/batchpkg ]; then /usr/libexec/batchpkg schedule off 3 | grep -qx 'BATCHPKG_STATUS=0' || exit 1; fi
+ if [ -x /usr/libexec/batchpkg ]; then
+   for job in autoscan schedule; do
+     /usr/libexec/batchpkg "$job" off 3 | grep -qx 'BATCHPKG_STATUS=0' || exit 1
+   done
+   /usr/libexec/batchpkg botclear | grep -qx 'BATCHPKG_STATUS=0' || exit 1
+ fi
 """
 script+=f' rm -f {alias}\n'
 for name in files: script+=f' rm -f {name}\n'

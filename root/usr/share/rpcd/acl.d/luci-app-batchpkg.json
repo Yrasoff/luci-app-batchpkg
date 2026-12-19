@@ -44,6 +44,9 @@
         ],
         "/usr/libexec/batchpkg policy": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg monitoring": [
+          "exec"
         ]
       }
     },
@@ -99,6 +102,29 @@
         ],
         "/usr/libexec/batchpkg schedule *": [
           "exec"
+        ],
+        "/usr/libexec/batchpkg monitor now": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg autoscan *": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg botstore": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg botclear": [
+          "exec"
+        ],
+        "/usr/libexec/batchpkg bottest": [
+          "exec"
+        ],
+        "/tmp/luci-batchpkg/telegram.input": [
+          "write"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "write"
         ]
       }
     }

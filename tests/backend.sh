@@ -3,7 +3,7 @@ set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export PATH="$d:$PATH" d
-sed -e "s|^cron_service=.*|cron_service=$d/cron-service|" -e "s|^cron_dir=.*|cron_dir=$d/cron|" -e "s|^admin_key=.*|admin_key=$d/admin.pub|" -e "s|^release_key=.*|release_key=$d/release.pub|" -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
+sed -e "s|^telegram=.*|telegram=$d/telegram|" -e "s|^cron_service=.*|cron_service=$d/cron-service|" -e "s|^cron_dir=.*|cron_dir=$d/cron|" -e "s|^admin_key=.*|admin_key=$d/admin.pub|" -e "s|^release_key=.*|release_key=$d/release.pub|" -e "s|^destination=.*|destination=$d/destination|" -e "s|^mounts=.*|mounts=$d/mounts|" -e "s|^state=.*|state=$d/state|" -e "s|^prefs=.*|prefs=$d/prefs|" -e "s|^holds=.*|holds=$d/holds|" root/usr/libexec/batchpkg > "$d/helper"
 cat > "$d/apk" <<'MOCK'
 #!/bin/sh
 case "$1" in
@@ -18,7 +18,8 @@ case "$1" in
       *) echo "( 1/1) ${ACTION:-Upgrading} ${PKG:-app} (1 -> ${VERSION:-2})" ;;
     esac
     exit "${FAIL:-0}" ;;
- query) echo "$*" >>"$d/queries"; if [ "$3" = name,version ] && [ "$6" = --installed ]; then echo '[{"name":"app","version":"1"}]'; exit; fi; echo '[]' ;;
+ update) exit "${SCANFAIL:-0}" ;;
+ query) echo "$*" >>"$d/queries"; if [ "${SCANNING:-0}" = 1 ] && [ "$6" = --upgradable ]; then echo '[{}]'; exit; fi; if [ "$3" = name,version ] && [ "$6" = --installed ]; then echo '[{"name":"app","version":"1"}]'; exit; fi; echo '[]' ;;
  upgrade|add|del|fix) echo "$*" >> "$d/changed"; exit "${RESULT:-0}" ;;
 esac
 MOCK
@@ -120,18 +121,18 @@ esac
 MOCK
 chmod +x "$d/wget"
 echo 'echo updated > "$d/done"' > "$d/future"
-export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.7.1
+export HASH=$(sha256sum "$d/future" | cut -d' ' -f1) LATEST=0.8.1
 check 0 check
-echo "$out" | grep -q '^0.7.1 .* stable https$'
-check 1 selfupdate 0.7.1 "$HASH" development https
-check 1 selfupdate 0.7.1 "$HASH" stable usign
-check 1 selfupdate 0.7.1 incorrect stable https
+echo "$out" | grep -q '^0.8.1 .* stable https$'
+check 1 selfupdate 0.8.1 "$HASH" development https
+check 1 selfupdate 0.8.1 "$HASH" stable usign
+check 1 selfupdate 0.8.1 incorrect stable https
 LATEST=0.3.1 check 1 selfupdate 0.3.1 "$HASH" stable https
 echo '#' >> "$d/future"
-check 1 selfupdate 0.7.1 "$HASH" stable https
+check 1 selfupdate 0.8.1 "$HASH" stable https
 test ! -f "$d/done"
 sed -i '$d' "$d/future"
-check 0 selfupdate 0.7.1 "$HASH" stable https
+check 0 selfupdate 0.8.1 "$HASH" stable https
 grep -q updated "$d/done"
 rm "$d/done"
 echo test > "$d/release.pub"
@@ -141,14 +142,14 @@ cat > "$d/usign" <<'MOCK'
 MOCK
 chmod +x "$d/usign"
 check 0 check
-echo "$out" | grep -q '^0.7.1 .* stable usign$'
-check 1 selfupdate 0.7.1 "$HASH" stable https
-check 1 selfupdate 0.7.1 "$HASH" stable usign
+echo "$out" | grep -q '^0.8.1 .* stable usign$'
+check 1 selfupdate 0.8.1 "$HASH" stable https
+check 1 selfupdate 0.8.1 "$HASH" stable usign
 echo invalid > "$d/mock.sig"
-check 1 selfupdate 0.7.1 "$HASH" stable usign
+check 1 selfupdate 0.8.1 "$HASH" stable usign
 test ! -f "$d/done"
 echo verified > "$d/mock.sig"
-check 0 selfupdate 0.7.1 "$HASH" stable usign
+check 0 selfupdate 0.8.1 "$HASH" stable usign
 grep -q updated "$d/done"
 echo 'update tests OK'
 check 2 suggest extra0 '../bad'
@@ -182,6 +183,78 @@ grep -Fqx '0 7 * * 0 /usr/libexec/batchpkg scheduled # batchpkg' "$d/cron/root"
 test "$(wc -l < "$d/cron/root")" = 2
 "$d/helper" policy > "$d/policy"
 grep -q '^weekly 7 0 65536' "$d/policy"
+# A scan must never apply packages or replace the backup job.
+check 2 autoscan '*/1' 3
+check 2 schedule 6 3
+check 0 autoscan 6 0
+grep -Fqx '17 */6 * * * /usr/libexec/batchpkg monitor # batchpkg-monitor' "$d/cron/root"
+"$d/helper" monitoring | grep -q '^6 0 no '
+check 0 autoscan 12 0
+check 0 autoscan weekly 9
+check 0 autoscan daily 8
+grep -Fqx '17 8 * * * /usr/libexec/batchpkg monitor # batchpkg-monitor' "$d/cron/root"
+grep -Fqx '0 7 * * 0 /usr/libexec/batchpkg scheduled # batchpkg' "$d/cron/root"
+test "$(wc -l < "$d/cron/root")" = 3
+check 0 autoscan off 3
+test "$(wc -l < "$d/cron/root")" = 2
+cp "$d/changed" "$d/before"
+cp "$d/jsonfilter" "$d/orig-jsonfilter"
+cat > "$d/jsonfilter" <<'MOCK'
+#!/bin/sh
+if [ "$1" = -e ] && [ "$2" = '@.ok' ]; then
+ grep -q '"ok":true' && echo true; exit
+fi
+case "$2" in
+ */scan-*/data)
+ case "$4" in
+  *.name) printf 'active\nactive\n' ;;
+  *.version) printf '1\n%s\n' "${CANDIDATE:-2}" ;;
+ esac ;;
+ *) exec "$d/orig-jsonfilter" "$@" ;;
+esac
+MOCK
+cat > "$d/curl" <<'MOCK'
+#!/bin/sh
+echo "$*" >>"$d/curlargs"
+grep -Eq '^url = "https://api.telegram.org/bot[0-9]+:[A-Za-z0-9_-]+/sendMessage"$' || exit 1
+echo sent >>"$d/count"
+if [ "${FAILBOT:-0}" = 1 ]; then echo '{"ok":false}'; else echo '{"ok":true}'; fi
+MOCK
+chmod +x "$d/curl" "$d/jsonfilter"
+export SCANNING=1
+check 0 monitor now
+test ! -e "$d/count"
+grep -q -- '--upgradable --available extra0 active$\|--upgradable --available active$' "$d/queries"
+printf 'bad\n-123\n' > "$d/state/telegram.input"
+check 1 botstore
+test ! -e "$d/state/telegram.input"
+printf '123:abcdefghijklmnopqrstuvwxyz\n-123\n' > "$d/state/telegram.input"
+check 0 botstore
+test "$(stat -c %a "$d/telegram")" = 600
+check 0 bottest
+check 0 monitor now
+"$d/helper" monitor >/dev/null
+test "$(wc -l < "$d/count")" = 2
+FAILBOT=1 CANDIDATE=3 check 1 monitor now
+CANDIDATE=3 check 0 monitor now
+CANDIDATE=3 check 0 monitor now
+test "$(wc -l < "$d/count")" = 4
+SCANFAIL=1 check 1 monitor now
+test "$(wc -l < "$d/count")" = 4
+SCANNING=0 check 0 monitor now
+test ! -f "$d/state/sent"
+check 0 monitor now
+test "$(wc -l < "$d/count")" = 5
+grep -q 'Доступно обновлений: 1' "$d/curlargs"
+"$d/helper" monitoring > "$d/public"
+if grep -q 'abcdefghijklmnopqrstuvwxyz' "$d/curlargs" "$d/public" "$d/state/history"; then exit 1; fi
+check 0 botclear
+test ! -e "$d/telegram"
+check 1 bottest
+cmp "$d/before" "$d/changed"
+mv "$d/orig-jsonfilter" "$d/jsonfilter"
+unset SCANNING
+echo 'scheduled checks and Telegram mocks OK'
 check 0 schedule off 3
 test "$(cat "$d/cron/root")" = '1 2 * * * /other'
 check 2 retention 7
@@ -218,6 +291,10 @@ echo corrupted >> "$dir/$current.json"
 check 1 verify "$current"
 check 1 manifest "$current"
 check 2 retention 1
+check 0 retention 10
+check 0 autoscan daily 4
+"$d/helper" policy > "$d/policy"
+grep -q "^off 3 10 " "$d/policy"
 check 0 retention 3
 BAD=1 check 1 snapshot
 test "$(find "$dir" -name '*.tar.gz' | wc -l)" = 4

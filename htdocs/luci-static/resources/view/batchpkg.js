@@ -74,7 +74,7 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + ' (код ' + status[1] + ')' : data || 'Нет ответа');
  return data.slice(0,status.index);
 }
-const VERSION='0.7.0';
+const VERSION='0.8.0';
 const groups=['Обычные','Интерфейс','Сеть','Критические'];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=['Обзор','Обновления','Установленные','Доступные','Исключения','Резервные копии','История','Настройки'];
@@ -730,7 +730,66 @@ return view.extend({
    find(true);
    reflow();
   }
+  let monitoring={};
+  async function loadMonitoring(){
+   const [line,lastScan]=(await read('monitoring')).trim().split('\n');
+   const [period,hour,bot,transport]=line.split(' ');
+   monitoring={period,hour,enabled:bot==='yes',curl:transport==='yes',lastScan};
+  }
+  function monitorControls(){
+   const {period,hour,enabled,curl,lastScan}=monitoring;
+   const interval=select([['off','Отключено'],['6','Каждые 6 часов'],['12','Каждые 12 часов'],['daily','Ежедневно'],['weekly','По воскресеньям']],period,updateHour);
+   const hours=select(Array.from({length:24},(_,i)=>[i,String(i).padStart(2,'0')+':17']),hour,()=>{});
+   interval.setAttribute('aria-label','Период проверки APK');
+   hours.setAttribute('aria-label','Время проверки APK');
+   interval.disabled=readonly;
+   function updateHour(){hours.disabled=readonly||!['daily','weekly'].includes(interval.value);}
+   updateHour();
+   function run(args,message){
+    task(message,async()=>{
+     try {
+      const result=await execute(args);
+      show(result.trim()||message);
+     } finally {
+      if(args[0]==='monitor') await reload();
+      await loadMonitoring();draw();
+     }
+    },args[0]==='monitor');
+   }
+   panel.append(E('h3',{},[txt('Проверка обновлений APK')]),
+    E('p',{},[txt('Проверка обновляет индексы с учётом исключений. Пакеты не устанавливаются. Время роутера, запуск на 17-й минуте часа. Интервалы отсчитываются от 00:17.')]),
+    bar(interval,hours,action('Сохранить проверку',()=>run(['autoscan',interval.value,hours.value],'Расписание проверки сохранено')),
+     action('Проверить пакеты сейчас',()=>run(['monitor','now'],'Проверка пакетов'),true)),
+    E('p',{},[txt(lastScan||'Проверка по расписанию ещё не выполнялась.')]),
+    E('h3',{},[txt('Telegram · '+(enabled?'уведомления включены':'уведомления отключены'))]),
+    E('p',{},[txt('Проверки по расписанию и «Проверить пакеты сейчас» отправляют число обновлений, до 15 имён и доступные версии. Повторы пропускаются до перезагрузки. «Обновить списки» сообщений не отправляет.')]));
+   if(!curl) panel.append(E('p',{},[txt('Для Telegram установите пакет curl во вкладке «Доступные».')]));
+   if(readonly)return;
+   if(curl){
+    const token=E('input',{type:'password','aria-label':'Токен бота',placeholder:'Токен бота',autocomplete:'new-password',style:'max-width:100%;font-size:16px'});
+    const chat=E('input',{type:'text','aria-label':'ID чата',placeholder:'Числовой ID чата',autocomplete:'off',style:'max-width:100%;font-size:16px'});
+    const save=action('Сохранить и включить Telegram',()=>task('Настройка Telegram',async()=>{
+     const key=token.value.trim(), id=chat.value.trim();
+     if(!/^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$/.test(key)||!/^-?[1-9][0-9]{0,19}$/.test(id))throw Error('Проверьте токен и числовой ID чата.');
+     token.value='';
+     const path='/tmp/luci-batchpkg/telegram.input';
+     try {
+      await fs.write(path,key+'\n'+id+'\n',384);
+      await execute(['botstore']);
+     } finally {await fs.write(path,'',384).catch(()=>{});}
+     await loadMonitoring();draw();show('Telegram включён. Для проверки отправьте тестовое сообщение.');
+    }));
+    panel.append(E('details',{},[E('summary',{},[txt(enabled?'Заменить токен и чат':'Настроить Telegram')]),
+     E('p',{},[txt('Создайте бота через @BotFather и напишите ему /start. Используйте HTTPS для LuCI. Токен хранится на роутере и может попасть в резервные копии.')]),
+     bar(token,chat,save)]));
+   }
+   if(enabled) panel.append(bar(action('Отправить тест',()=>run(['bottest'],'Проверка Telegram'),false,!curl),
+    action('Отключить и удалить токен',()=>ui.showModal('Удалить настройки Telegram?',[
+     E('p',{},[txt('Расписание проверок сохранится. Для повторного включения понадобятся токен и ID чата.')]),
+     bar(button('Отмена',()=>ui.hideModal()),action('Удалить токен',()=>{ui.hideModal();run(['botclear'],'Telegram отключён');}))]))));
+  }
   function options(){
+   monitorControls();
    storagePicker();
    const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':'Резерв МиБ'});
    const track=select([['stable','Stable'],['development','Development']],stats[4],()=>{});
@@ -775,6 +834,7 @@ return view.extend({
     if(i===3&&!catalog) catalog=indexed(await query('catalog'));
     if(i===6) report=await read('history');
     if([0,4,5,7].includes(i)) await settings();
+    if(i===0||i===7) await loadMonitoring();
     if(i===5&&tab!==5) await loadPolicy();
     tab=i;notice.replaceChildren();draw(category);
    });
@@ -797,6 +857,7 @@ return view.extend({
    panel.replaceChildren();
    if(tab===0){
     panel.append(overview(),
+     bar(button('Настроить проверку APK',()=>open(7)),txt(monitoring.lastScan||'Нет результатов автоматической проверки')),
      bar(button('Проверить сеть',diagnose)),block(network||'Проверка сети ещё не выполнялась.'),
      details('Старая версия вне индекса ('+outdated.length+')',outdated.join('\n')||'Нет'),
      details('Без совпадения и обновлений ('+missing.length+')',missing.join('\n')||'Нет'));

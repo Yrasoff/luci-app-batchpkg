@@ -28,15 +28,19 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
  const arr=names.map(name=>({name,version:'2','file-size':1024}));
- const data={policy:'off 3 0 65536\nconfig-20261220-050000-abc123.tar.gz managed\nconfig-20261219-050000-abc123.tar.gz managed\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
+ const data={monitoring:'off 8 no yes',policy:'off 3 0 65536\nconfig-20261220-050000-abc123.tar.gz managed\nconfig-20261219-050000-abc123.tar.gz managed\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.7.0 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.8.0 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
- const fs={exec_direct:async(path,args)=>{
+ const writes=[];
+ const fs={write:async(...a)=>writes.push(a),exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'0.7.0')+' '+data.info;
+  if(cmd==='info') return 'batchpkg='+(data.live||'0.8.0')+' '+data.info;
   calls.push(args);
+  if(cmd==='botstore') data.monitoring='daily 8 yes yes';
+  if(cmd==='botclear') data.monitoring='daily 8 no yes';
+  if(['autoscan','monitor','botstore','bottest','botclear'].includes(cmd))return 'OK\nBATCHPKG_STATUS=0\n';
   if(cmd==='suggest') data.info='disk\n'+args.slice(1).join('\n');
   if(cmd==='destination') data.storage=op+' yes batchpkg-123456\n'+op+' /mnt/Disk One\n';
   if(cmd==='hold')data.info='disk\n'+op;
@@ -114,22 +118,22 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  global.setTimeout=original;
  await click('История');await click('Настройки');await click('Проверить обновления');
  assert(contains('Новых версий нет.'));
- data.check='0.7.1 '+'b'.repeat(64)+' stable https';
+ data.check='0.8.1 '+'b'.repeat(64)+' stable https';
  await click('Проверить обновления');
- assert(!elements().some(n=>n.tag==='input'&&n.type==='text'));
+ assert(!elements().some(n=>n.tag==='input'&&n.type==='text'&&n['aria-label']!=='ID чата'));
  assert(contains('Проверка подписи не настроена'));
  await click('Обновить приложение');await click('Отмена');
  assert(!calls.some(x=>x[0]==='selfupdate'));
- await click('Обновить приложение');await click('Установить версию 0.7.1');
+ await click('Обновить приложение');await click('Установить версию 0.8.1');
  assert.equal(reloads,0);assert(contains('Ожидалась версия'));
  await click('Настройки');await click('Проверить обновления');
- data.live='0.7.1';
- await click('Обновить приложение');await click('Установить версию 0.7.1');
+ data.live='0.8.1';
+ await click('Обновить приложение');await click('Установить версию 0.8.1');
  assert.equal(reloads,1);delete data.live;await click('Настройки');
- assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.7.1','b'.repeat(64),'stable','https']);
- data.check='0.7.2 '+'c'.repeat(64)+' stable usign';
+ assert.deepEqual(calls.find(x=>x[0]==='selfupdate'),['selfupdate','0.8.1','b'.repeat(64),'stable','https']);
+ data.check='0.8.2 '+'c'.repeat(64)+' stable usign';
  await click('Проверить обновления');assert(contains('подпись usign'));
- data.check='0.7.2 bad stable https';await click('Проверить обновления');
+ data.check='0.8.2 bad stable https';await click('Проверить обновления');
  assert(!find('Обновить приложение'));
  assert.equal(storage.size,0);
  await click('Обновления');
@@ -200,5 +204,16 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  assert(calls.some(x=>x.join(' ')==='apply fix test1'));
  await tap('Подробнее · test1');await click('План удаления');await click('Удалить');
  assert(calls.some(x=>x.join(' ')==='apply del test1'));
+ await click('Настройки');
+ checkbox('Период проверки APK').value='6';await click('Сохранить проверку');
+ assert(calls.some(args=>args.join(' ')==='autoscan 6 8'));
+ await click('Проверить пакеты сейчас');assert(calls.some(args=>args.join(' ')==='monitor now'));
+ const secret='123:abcdefghijklmnopqrstuvwxyz';
+ checkbox('Токен бота').value=secret;checkbox('ID чата').value='-123';
+ await click('Сохранить и включить Telegram');
+ assert.deepEqual(writes[0],['/tmp/luci-batchpkg/telegram.input',secret+'\n-123\n',384]);
+ assert.equal(writes.at(-1)[1],'');assert(!JSON.stringify(calls).includes(secret));
+ assert(!checkbox('Токен бота').value);await click('Отправить тест');
+ await click('Отключить и удалить токен');await click('Удалить токен');assert(!find('Отправить тест'));
  console.log('UI OK');
 })();
