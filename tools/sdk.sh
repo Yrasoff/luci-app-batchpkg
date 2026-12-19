@@ -9,7 +9,7 @@ curl -fLsS --retry 3 "https://downloads.openwrt.org/releases/25.12.6/targets/roc
 echo '2a45cbfa7e6cce588d006039205afba03bd242e90d2df4dc442920716a642ce0  sdk.tar.zst' | sha256sum -c -
 tar --zstd -xf sdk.tar.zst --strip-components=1
 mkdir -p package/luci-app-batchpkg
-cp -a "$repo"/{Makefile,htdocs,root} package/luci-app-batchpkg/
+cp -a "$repo"/{Makefile,htdocs,root,tools} package/luci-app-batchpkg/
 ./scripts/feeds update base luci
 ./scripts/feeds install -p luci luci-base
 ./scripts/feeds install -p base flock

@@ -1,8 +1,8 @@
 {
  "admin/system/batchpkg": {
-  "title": "Пакеты группой",
+  "title": "Batch packages",
   "order": 12,
-  "action": {"type":"view","path":"batchpkg_v0_9_1"},
+  "action": {"type":"view","path":"batchpkg_v0_99_1"},
   "depends": {"acl":["luci-app-batchpkg"],"fs":{"/usr/bin/apk":"executable"}}
  }
 }

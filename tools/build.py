@@ -6,9 +6,12 @@ assert len(files)==4
 view='/www/luci-static/resources/view/batchpkg.js'
 menu='/usr/share/luci/menu.d/luci-app-batchpkg.json'
 version=(base/'Makefile').read_text().split('PKG_VERSION:=')[1].splitlines()[0]
+release=(base/'Makefile').read_text().split('APP_RELEASE:=')[1].splitlines()[0]
+catalog='/usr/lib/lua/luci/i18n/batchpkg.ru.lmo'
 module='batchpkg_v'+version.replace('.','_')
 assert json.loads(files[menu].read_text())['admin/system/batchpkg']['action']['path']==module
 assert "const VERSION='"+version+"';" in files[view].read_text()
+assert "const RELEASE='"+release+"';" in files[view].read_text()
 assert 'version='+version+'\n' in files['/usr/libexec/batchpkg'].read_text()
 alias=str(Path(view).with_name(module+'.js'))
 files[menu]=files.pop(menu)
@@ -25,6 +28,8 @@ if pub.exists() or secret:
 script="""#!/bin/sh
 set -eu
 [ "$(id -u)" = 0 ] && [ -f /etc/openwrt_release ] && [ -d /www/luci-static/resources ] || { echo 'Нужны OpenWrt, LuCI и права root'; exit 1; }
+[ ! -s /tmp/luci-batchpkg/pending ] || { echo 'Сначала подтвердите доступ / Confirm access first'; exit 1; }
+if apk info --installed luci-app-batchpkg >/dev/null 2>&1; then echo 'Используйте APK / Use APK instead'; exit 1; fi
 case "${1:-install}" in
 remove)
  if [ -x /usr/libexec/batchpkg ]; then
@@ -34,7 +39,7 @@ remove)
    /usr/libexec/batchpkg botclear | grep -qx 'BATCHPKG_STATUS=0' || exit 1
  fi
 """
-script+=f' rm -f {alias}\n'
+script+=f' rm -f {catalog}\n rm -f {alias}\n'
 for name in files: script+=f' rm -f {name}\n'
 script+="""
  ;;
@@ -43,6 +48,7 @@ install)
  [ -x /usr/bin/apk ] || exit 1
  apk query --fields name,version --format json --upgradable --available '*' >/dev/null
 """
+script+=f" mkdir -p {Path(catalog).parent}\n "+(base/'tools/menu.sh').read_text().splitlines()[-1]+f" >{catalog}.new\n chmod 644 {catalog}.new\n mv -f {catalog}.new {catalog}\n"
 for name,p in files.items():
  if p.suffix=='.json':json.loads(p.read_text())
  script+=f" mkdir -p {Path(name).parent}\n cat >{name}.new <<'END_BATCHPKG'\n{p.read_text()}END_BATCHPKG\n chmod {755 if not p.suffix else 644} {name}.new\n mv -f {name}.new {name}\n"
@@ -68,11 +74,14 @@ if secret:
  subprocess.run(['usign','-V','-m',str(installer),'-p',str(pub),'-x',sig],check=True)
 elif Path(str(installer)+'.sig').exists():
  raise SystemExit('Stale signature for unsigned release')
-for name in ['stable','development']:
+for name in (['development'] if '-rc.' in release else ['stable','development']):
  (channels/(name+'.txt')).write_text(version+' '+sha256(installer.read_bytes()).hexdigest()+'\n')
 
 # Keep the copy-and-paste command tied to this exact installer.
 readme=base/'README.md'
+version,digest=(channels/'stable.txt').read_text().split()
+installer=base/f'batchpkg-{version}.sh'
+assert digest==sha256(installer.read_bytes()).hexdigest()
 before,rest=readme.read_text().split('<!-- wget:start -->')
 _,after=rest.split('<!-- wget:end -->')
 digest=sha256(installer.read_bytes()).hexdigest()
