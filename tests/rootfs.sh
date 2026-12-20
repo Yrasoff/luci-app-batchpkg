@@ -13,6 +13,7 @@ sudo touch "$root/dev/null"
 sudo install -m755 root/usr/libexec/batchpkg "$root/usr/libexec/"
 sudo chroot "$root" /bin/sh -ec '
  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ mkdir -p /var/lock /var/opkg-lists
  h=/usr/libexec/batchpkg
  "$h" info | grep "opkg.*24.10.4"
  "$h" installed | grep "^busybox - "
