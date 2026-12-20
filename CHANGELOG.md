@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.2 · Development
+
+- Список архивов с размерами, счётчиками и мобильными карточками. Доступны проверка и удаление нескольких копий с подтверждением удаления.
+- Закреплённые и старые архивы не занимают места в лимите. Очистка показывает список заранее. Последняя копия защищена от удаления.
+- Версия установщика и APK — 0.99.2. Stable остаётся на 0.9.1.
+
+Review archive sizes, verify multiple backups, pin important sets and preview deletions. The latest backup is protected. Pinned and legacy copies do not count towards retention.
+
 ## 1.0.0-rc.1 · Development
 
 - Интерфейс выбирает русский или английский язык по настройкам LuCI. В разделе «О приложении» указаны автор, лицензия и ссылки на GitHub.

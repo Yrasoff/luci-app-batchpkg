@@ -28,15 +28,15 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
  const arr=names.map(name=>({name,version:'2','file-size':1024}));
- const data={protection:'idle - 0',monitoring:'off 8 no yes',policy:'off 3 0 65536\nconfig-20261220-050000-abc123.tar.gz managed\nconfig-20261219-050000-abc123.tar.gz managed\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
+ const data={protection:'idle - 0',monitoring:'off 8 no yes',policy:'off 3 0 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 123 8 10 0\nconfig-20261219-050000-abc123.tar.gz managed 0 0 123 9 10 0\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.99.1 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.99.2 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const writes=[];
  const fs={write:async(...a)=>writes.push(a),exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'0.99.1')+' '+data.info;
+  if(cmd==='info') return 'batchpkg='+(data.live||'0.99.2')+' '+data.info;
   calls.push(args);
   if(cmd==='apply'&&op==='guarded')data.protection='pending guard.123abc '+pack[0]+'\nДо: WAN активна: да · LAN активна: да\nПосле: WAN активна: нет · LAN активна: да';
   if(cmd==='confirm'){data.protection=data.protection.replace('pending guard.123abc 180','idle - 0')+'\nДоступ подтверждён.';return 'OK\nBATCHPKG_STATUS=0\n';}
@@ -52,7 +52,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
   if(cmd==='repometa')return [{name:op,version:'1',repositories:['https://example.test/feed'],depends:['libb']}];
   if(cmd==='preview'&&['fix','del'].includes(op))return '(1/1) '+(op==='fix'?'Reinstalling ':'Purging ')+pack[0]+' (1)\nBATCHPKG_STATUS=0\n';
   if(cmd==='manifest') return JSON.stringify([{name:'app',version:op.includes('1220')?'2':'1'}])+'\n---FILES---\netc/config/network\nBATCHPKG_STATUS=0\n';
-  if(['verify','retention','schedule'].includes(cmd))return 'OK\nBATCHPKG_STATUS=0\n';
+  if(['verify','retention','schedule','manage'].includes(cmd))return 'OK\nBATCHPKG_STATUS=0\n';
   if(cmd==='download')return data.download;
   if(cmd==='preview')return 'Need to download 11 KiB of packages.\nAfter this operation, 0 B of additional disk space will be used.\n'+pack.map((n,i)=>'('+ (i+1)+'/'+pack.length+') '+(op==='add'?'Installing ':'Upgrading ')+n+' (1 -> 2)').join('\n')+'\nBATCHPKG_STATUS=0\n';
   if(['suggest','destination','check','selfupdate','apply','snapshot','refresh','hold','unhold','settings'].includes(cmd))return (data[cmd]||'ok')+'\nBATCHPKG_STATUS=0\n';
@@ -114,7 +114,18 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  assert(calls.some(args=>args.join(' ')==='schedule daily 3'));
  checkbox('Оставлять копий').value='7';await click('Сохранить лимит');
  assert(calls.some(args=>args.join(' ')==='retention 7'));
- await click('Проверить целостность');assert(contains('OK'));
+ await click('Проверить целостность');assert(contains('Проверено · 1'));
+ const archived=checkbox('config-20261219-050000-abc123.tar.gz');
+ archived.checked=true;archived.onchange();
+ const newest=checkbox('config-20261220-050000-abc123.tar.gz');
+ newest.checked=true;newest.onchange();
+ assert(find('Удалить выбранные').disabled);
+ await click('Проверить выбранные');assert(contains('Проверено · 2'));
+ newest.checked=false;newest.onchange();
+ await click('Удалить выбранные');await click('Отмена');
+ assert(!calls.some(a=>a[0]==='manage'));
+ await click('Удалить выбранные');await click('Подтвердить удаление');
+ assert(calls.some(a=>a.join(' ')==='manage delete rev config-20261219-050000-abc123.tar.gz'));
  await click('Сравнить');assert(contains('app 1 → 2'));await click('Закрыть');
  await click('Создать копию');assert(!find('Скачать архив').disabled);
  const original=global.setTimeout;

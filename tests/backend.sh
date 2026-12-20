@@ -304,7 +304,42 @@ test "$(find "$dir" -name '*.json' | wc -l)" = 3
 test -f "$dir/config-19990101-121212-abcdef.tar.gz"
 check 0 verify "$(cat "$dir/.latest")"
 grep -q 'scheduled код=0' "$d/state/history"
-rm "$dir/config-19990101-121212-abcdef.tar.gz"
+revision() { "$d/helper" policy | awk 'NR==1 {print $5}'; }
+legacy=config-19990101-121212-abcdef.tar.gz
+latest=$(cat "$dir/.latest")
+check 0 retention 10
+for n in 01 02 03 04 05 06 07 08 09 10; do
+ name=config-20000101-0000$n-abc123.tar.gz
+ cp "$dir/$latest" "$dir/$name"
+ if [ "$n" -le 7 ]; then
+   cp "$dir/$latest.json" "$dir/$name.json"
+   cp "$dir/$latest.sha256" "$dir/$name.sha256"
+ fi
+done
+"$d/helper" policy | awk 'NR>1 {count++; old+=($2=="legacy"); over+=$8} END{exit !(count==14 && old==4 && !over)}'
+rev=$(revision)
+check 1 manage delete "$rev" "$legacy" "$latest"
+check 1 manage delete "$rev" ../helper
+check 1 manage trim "$rev" "$legacy"
+test -f "$dir/$legacy"
+first=config-20000101-000001-abc123.tar.gz
+check 0 manage pin "$rev" "$first"
+check 1 manage delete "$rev" "$legacy"
+check 1 manage delete "$(revision)" "$first"
+check 0 retention 3
+over=$("$d/helper" policy | awk '$8==1 {print $1}')
+test "$(echo "$over" | wc -l)" = 6
+check 0 manage trim "$(revision)" $over
+for name in $over; do
+ for suffix in '' .sha256 .json; do test ! -e "$dir/$name$suffix"; done
+done
+check 0 snapshot
+test -f "$dir/$first.pin" && test -f "$dir/$first"
+check 0 manage unpin "$(revision)" "$first"
+check 0 manage delete "$(revision)" "$first" "$legacy" config-20000101-000008-abc123.tar.gz config-20000101-000009-abc123.tar.gz config-20000101-000010-abc123.tar.gz
+test ! -e "$dir/$first.pin"
+check 0 verify "$(cat "$dir/.latest")"
+echo 'Archive protections, preview and retention OK'
 check 0 preview upgrade app
 cp "$d/state/config.tar.gz" "$d/old"
 : >"$d/mounts"

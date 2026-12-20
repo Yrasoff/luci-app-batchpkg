@@ -57,6 +57,16 @@ function mobileDialog(rows,checklist) {
   mobileCard(r[0],null,r[3],[[tr('Было','Before'),r[1]],[tr('Будет','After'),r[2]]])));
 }
 const phoneStyle=`
+.bp-archive {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,3fr);align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #8885;overflow-wrap:anywhere}
+.bp-archive label {display:flex;align-items:center;gap:10px;margin:0;min-height:40px}
+.bp-archive input {flex:none}
+.bp-archive .bp53-bar {margin:0!important;justify-content:flex-end}
+@media(max-width:900px){
+ .bp-archive {grid-template-columns:1fr auto;border:1px solid #8885;border-radius:12px;padding:12px;margin:10px 0;gap:8px}
+ .bp-archive label,.bp-archive .bp53-bar {grid-column:1/-1}
+ .bp-archive .bp53-bar {display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bp-archive .btn {min-height:44px;white-space:normal!important;margin:0!important;overflow-wrap:anywhere}
+}
 .bp53-item,.bp53-item * {box-sizing:border-box;min-width:0}
 .bp53-item {border:1px solid rgba(135,144,153,.34);border-radius:12px;padding:8px 13px 6px;margin:0 0 10px;background:rgba(127,136,145,.055);overflow-wrap:anywhere;line-height:1.35}
 .bp53-item:has(input:checked){border-color:currentColor;background:rgba(127,136,145,.13)}
@@ -109,8 +119,8 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + tr(' (код ',' (code ') + status[1] + ')' : data || tr('Нет ответа','No response'));
  return data.slice(0,status.index);
 }
-const VERSION='0.99.1';
-const RELEASE='1.0.0-rc.1';
+const VERSION='0.99.2';
+const RELEASE='1.0.0-rc.2';
 const groups=[tr('Обычные','Regular'),tr('Интерфейс','Interface'),tr('Сеть','Network'),tr('Критические','Critical')];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=[tr('Обзор','Overview'),tr('Обновления','Updates'),tr('Установленные','Installed'),tr('Доступные','Available'),tr('Исключения','Exclusions'),tr('Резервные копии','Backups'),tr('История','History'),tr('Настройки','Settings'),tr('О приложении','About')];
@@ -317,8 +327,8 @@ return view.extend({
   let policy;
   async function loadPolicy(){
    const lines=(await read('policy')).trim().split('\n');
-   const [freq,hour,keep,free]=lines.shift().split(' ');
-   policy={freq,hour,keep,free,files:lines.filter(Boolean).map(s=>s.split(' '))};
+   const [freq,hour,keep,free,revision]=lines.shift().split(' ');
+   policy={freq,hour,keep,free,revision,files:lines.filter(Boolean).map(s=>s.split(' '))};
   }
   function compareBackups(a,b){
    task(tr('Сравнение копий','Compare backups'),async()=>{
@@ -367,14 +377,81 @@ return view.extend({
    if(storeKey!=='ram'){
     const limit=picker(tr('Оставлять копий','Backups to keep'),[[0,tr('Хранить все','Keep all')],...[3,5,7,10,14,30,60,90].map(n=>[n,tr('Оставлять ','Keep ')+n])],keep);
     panel.append(bar(limit,action(tr('Сохранить лимит','Save limit'),()=>save(['retention',limit.value]))),
-     E('p',{},[txt(tr('После успешного сохранения удаляются старые комплекты сверх лимита в этой папке, включая ручные. Архивы прежних версий остаются.','After a successful backup older sets over the limit are removed, including manual backups. Archives from earlier releases are retained.'))]));
+     E('p',{},[txt(tr('После создания копии удаляются обычные архивы сверх лимита, включая ручные. Старые форматы и закреплённые копии в лимит не входят. Последнюю копию удалить нельзя.','New backups trigger cleanup of excess regular sets, including manual backups. Pinned and legacy archives are outside the limit. The latest backup is protected.'))]));
    }
    if(!files.length)return;
-   const names=files.map(([name,type])=>[name,name.replace(/^config-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-(\w+)\.tar\.gz$/,'$3.$2.$1 $4:$5:$6 · $7')+(type==='legacy'?tr(' · без SHA-256',' · no SHA-256'):'')]);
-   const file=picker(tr('Архив','Archive'),names,names[0][0]);
-   panel.append(E('h3',{},[txt(tr('Архивы · ','Archives · ')+names.length)]),bar(file,
-    action(tr('Проверить целостность','Verify integrity'),()=>task(tr('Проверка архива','Checking archive'),async()=>show(file.value+' · '+await execute(['verify',file.value])))),
-    action(tr('Скачать выбранный','Download selected'),()=>task(tr('Скачивание','Downloading'),()=>download(file.value)))));
+   const names=files.map(([name,type])=>[name,name.replace(/^config-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-(\w+)\.tar\.gz$/,'$3.$2.$1 $4:$5:$6 · $7')+(type==='legacy'?tr(' · старый формат',' · legacy'):'')]);
+   const {revision}=policy;
+   const disk=storeKey!=='ram',hasLatest=files.some(f=>f[3]==='1');
+   const chosen=new Set(),results=new Map();
+   const regular=files.filter(f=>f[1]==='managed'&&f[2]==='0').length;
+   const pins=files.filter(f=>f[2]==='1').length;
+   const extra=files.filter(f=>f[7]==='1').map(f=>f[0]);
+   const removeOK=f=>disk&&hasLatest&&f[2]==='0'&&f[3]==='0';
+   const verifyLabel=tr('Проверить целостность','Verify integrity');
+   const trimLabel=tr('Очистить сверх лимита','Clean up excess');
+   const deleteLabel=tr('Удалить','Delete');
+   function change(mode,list){
+    task(tr('Изменение архивов','Updating backups'),async()=>{
+     try {await execute(['manage',mode,revision,...list]);}
+     finally {await loadPolicy();draw();}
+     show(mode==='pin'?tr('Копия закреплена','Backup pinned'):mode==='unpin'?tr('Копия откреплена','Backup unpinned'):
+      tr('Удалено архивов · ','Archives removed · ')+list.length);
+    });
+   }
+   function confirmDelete(list,mode='delete'){
+    if(!list.length||readonly)return;
+    const bytes=files.filter(f=>list.includes(f[0])).reduce((s,f)=>s+Number(f[4]),0);
+    ui.showModal((mode==='trim'?trimLabel:tr('Удалить архивы?','Delete backups?'))+' · '+list.length,[
+     E('p',{},[txt(size(bytes)+' · '+tr('Архивы и связанные файлы JSON и SHA-256 будут удалены безвозвратно.','Archives and their JSON and SHA-256 files will be permanently deleted.'))]),
+     block(list.join('\n')),
+     bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),action(tr('Подтвердить удаление','Confirm deletion'),()=>{
+      ui.hideModal();change(mode,list);
+     },true))]);
+   }
+   function verify(list){
+    task(verifyLabel,async()=>{
+     let errors=0;
+     for(const name of list){
+      const label=results.get(name);
+      try {
+       const message=await execute(['verify',name]);
+       label.replaceChildren(txt(message.includes('SHA-256')?tr('✓ SHA-256 совпадает','✓ SHA-256 matches'):tr('✓ Читается, без SHA-256','✓ Readable, no SHA-256')));
+      } catch(err){errors++;label.replaceChildren(txt('⚠ '+statusText(err.message)));}
+     }
+     show(tr('Проверено · ','Checked · ')+list.length+tr(' · Ошибок · ',' · Errors · ')+errors,'',errors>0);
+    });
+   }
+   const checkMany=action(tr('Проверить выбранные','Verify selected'),()=>verify([...chosen]),false,true);
+   const deleteMany=action(tr('Удалить выбранные','Delete selected'),()=>confirmDelete([...chosen]),false,true);
+   const total=files.reduce((s,f)=>s+Number(f[4]),0);
+   panel.append(E('h3',{},[txt(tr('Архивы · ','Archives · ')+files.length+' · '+size(total))]),
+    E('p',{},[txt(tr('Обычные · ','Regular · ')+regular+(+keep?' / '+keep:'')+
+     tr('   ·   Старый формат · ','   ·   Legacy · ')+(files.length-regular-pins)+tr('   ·   Закреплено · ','   ·   Pinned · ')+pins)]));
+   if(disk&&!hasLatest)panel.append(E('p',{},[txt(tr('Последняя копия не найдена. Создайте копию перед удалением.','Latest backup missing. Create a backup before deleting.'))]));
+   if(disk)panel.append(bar(checkMany,deleteMany,action(trimLabel+' ('+extra.length+')',()=>confirmDelete(extra,'trim'),false,!extra.length||!hasLatest)));
+   const grid=E('div',{class:'bp-archives'});
+   files.forEach((f,i)=>{
+    const [name,type,pin,fresh,bytes]=f;
+    const title=names[i][1],locked=pin==='1';
+    const cb=E('input',{type:'checkbox','aria-label':name});
+    cb.disabled=readonly;
+    cb.onchange=()=>{
+     if(cb.checked)chosen.add(name);else chosen.delete(name);
+     checkMany.disabled=readonly||!chosen.size;
+     deleteMany.disabled=checkMany.disabled||files.some(r=>chosen.has(r[0])&&!removeOK(r));
+    };
+    const status=E('span',{},[txt(tr('Не проверено','Unchecked'))]);
+    results.set(name,status);
+    const buttons=[action(verifyLabel,()=>verify([name])),
+     action(tr('Скачать','Download'),()=>task(tr('Скачивание','Downloading'),()=>download(name)))];
+    if(disk)buttons.push(action(locked?tr('Открепить','Unpin'):tr('Закрепить','Pin'),()=>change(locked?'unpin':'pin',[name])),
+     action(deleteLabel,()=>confirmDelete([name]),false,!removeOK(f)));
+    const flags=[fresh==='1'&&tr('Последняя','Latest'),locked&&tr('Закреплена','Pinned'),f[7]==='1'&&tr('Сверх лимита','Over limit')].filter(Boolean);
+    grid.append(E('div',{class:'bp-archive'},[
+     E('label',{},[...(disk?[cb]:[]),E('span',{},[txt([title,...flags].join(' · '))])]),E('span',{},[txt(size(bytes))]),status,bar(...buttons)]));
+   });
+   panel.append(grid);
    const pairs=names.filter((_,i)=>files[i][1]==='managed');
    if(pairs.length>1){
     const a=picker(tr('Исходная копия','Earlier backup'),pairs,pairs[1][0]),b=picker(tr('Конечная копия','Later backup'),pairs,pairs[0][0]);

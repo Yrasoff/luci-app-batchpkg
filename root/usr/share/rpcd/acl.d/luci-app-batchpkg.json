@@ -100,6 +100,7 @@
         "/usr/libexec/batchpkg verify *": [
           "exec"
         ],
+        "/usr/libexec/batchpkg manage *": ["exec"],
         "/usr/libexec/batchpkg retention *": [
           "exec"
         ],

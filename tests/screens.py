@@ -28,7 +28,8 @@ host = r"""([src,version,lang])=>{
  const installed=names.map((name,i)=>({name,version:['20260816-r2','2.93-r5','2.8.4-r1'][i]||'26.345.78775~a82301f'}));
  const updates=names.map((name,i)=>({name,version:['20261130-r1','2.93-r6','2.11.0-r1'][i]||'26.351.65177~4574ce5','file-size':[105974,156120,56320,9821,13210,5480,15013,73523,27188][i]}));
  const data={info:'batchpkg='+version+' demo',stats:'26661000 1985400 6.12.112 4 development 4000 1797660000 1797665400',
- storage:'ram yes',monitoring:'off 8 no no',protection:'idle - 0',installed,updates,versions:updates};
+ storage:'a'.repeat(64)+' yes batchpkg-abc123\n'+'a'.repeat(64)+' /mnt/backups',
+ policy:'off 3 10 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 124567 9 10 0\nconfig-20261219-050000-abc123.tar.gz managed 1 0 123456 8 10 0\nconfig-20261218-050000-abc123.tar.gz legacy 0 0 122345 7 10 0',monitoring:'off 8 no no',protection:'idle - 0',installed,updates,versions:updates};
  const ui={showModal(){},hideModal(){}};
  const page=new Function('view','E','fs','ui','L',src)({extend:x=>x},E,{exec_direct:async(_,args)=>data[args[0]]},ui,{hasViewPermission:()=>true});
  document.body.append(page.render());
@@ -45,5 +46,14 @@ with sync_playwright() as pw:
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert ('Batch packages' if lang=='en' else 'Пакеты группой') in page.locator('h2').inner_text()
             page.screenshot(path=f'dist/{name}-{lang}.png')
+            if name=='mobile':
+                page.locator('.bp53-nav select').select_option('5')
+            else:
+                page.get_by_role('button',name='Backups' if lang=='en' else 'Резервные копии',exact=True).click()
+            page.wait_for_selector('.bp-archive',timeout=8000)
+            assert page.locator('.bp-archive').count()==3
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.locator('.bp-archives').scroll_into_view_if_needed()
+            page.screenshot(path=f'dist/backups-{name}-{lang}.png')
             page.close()
     chrome.close()

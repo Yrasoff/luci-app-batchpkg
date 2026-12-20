@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=0.99.1
+version=0.99.2
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -332,12 +332,29 @@ valid_archive() {
 managed() {
  [ -f "$1.sha256" ] && [ ! -L "$1.sha256" ] && [ -f "$1.json" ] && [ ! -L "$1.json" ]
 }
-archives() {
- for f in config*.tar.gz; do
-   valid_archive "$f" || continue
-   if managed "$f"; then kind=managed; else kind=legacy; fi
-   echo "$f $kind"
- done | sort -r
+pinned() { [ -e "$1.pin" ] || [ -L "$1.pin" ]; }
+inventory() {
+ keep_count
+ latest=
+ if last_file; then latest=$file; fi
+ rows=$(
+   for f in config*.tar.gz; do
+     valid_archive "$f" || continue
+     if managed "$f"; then kind=managed; else kind=legacy; fi
+     pin=0; pinned "$f" && pin=1
+     fresh=0; [ "$f" = "$latest" ] && fresh=1
+     meta=$(stat -c '%s %i %Y' "$f") || continue
+     echo "$f $kind $pin $fresh $meta"
+   done | sort -r | awk -v limit="$keep" '
+   { line[NR]=$0; eligible[NR]=($2=="managed" && !$3)
+     if ($4 && eligible[NR]) n=1; current[NR]=$4 }
+   END { for(i=1;i<=NR;i++) {
+     excess=limit && eligible[i] && !current[i] && ++n>limit
+     print line[i],excess+0
+   }}'
+ )
+ revision=$(printf '%s\n' "$target" "$folder" "$keep" "$latest" "$rows" | sha256sum) || return 1
+ revision=${revision%% *}
 }
 policy() (
  freq=off; hour=3
@@ -346,9 +363,9 @@ policy() (
    if [ -n "$line" ]; then freq=${line% *}; hour=${line#* }; fi
  fi
  if ! enter_store 2>/dev/null; then echo "$freq $hour 0 -"; exit 0; fi
- keep_count
- echo "$freq $hour $keep $(free_kb .)"
- archives
+ inventory || exit 1
+ echo "$freq $hour $keep $(free_kb .) $revision"
+ [ -z "$rows" ] || echo "$rows"
 )
 keep_count() {
  keep=0
@@ -364,15 +381,50 @@ retention() (
  tmp=$(mktemp .keep-XXXXXX) || return 1
  echo "$1" > "$tmp" && mv -f "$tmp" .keep
 )
+erase_set() {
+ valid_archive "$1" && ! pinned "$1" && [ -n "$latest" ] && [ "$1" != "$latest" ] || return 1
+ rm -f "$1" && rm -f "$1.json" "$1.sha256"
+}
 prune() {
+ [ "$target" != ram ] || return 0
  keep_count
  [ "$keep" -gt 0 ] || return 0
- archives | awk -v fresh="$1" -v limit="$keep" '$1!=fresh && $2=="managed" && ++n>=limit {print $1}' |
- while read -r old; do
-   valid_archive "$old" && managed "$old" || continue
-   rm -f "$old" "$old.json" "$old.sha256" || exit 1
- done
+ inventory && [ "$latest" = "$1" ] || return 1
+ printf '%s\n' "$rows" | awk '$8==1 {print $1}' |
+ while read -r old; do erase_set "$old" || exit 1; done
 }
+manage() (
+ [ "$target" != ram ] && [ "$#" -ge 3 ] && enter_store && inventory || return 1
+ [ "$2" = "$revision" ] || { echo 'Список изменился / Refresh backups'; return 1; }
+ mode=$1; shift 2
+ case "$mode" in
+   pin|unpin)
+     [ "$#" = 1 ] && valid_archive "$1" || return 1
+     if [ "$mode" = pin ]; then
+       ! pinned "$1" && (set -C; echo 1 > "$1.pin")
+     else
+       [ -f "$1.pin" ] && [ ! -L "$1.pin" ] && rm -f "$1.pin"
+     fi
+     return $? ;;
+   delete|trim) ;;
+   *) return 2 ;;
+ esac
+ [ -n "$latest" ] || return 1
+ seen=' '
+ for name in "$@"; do
+   valid_archive "$name" && ! pinned "$name" && [ "$name" != "$latest" ] || return 1
+   case "$seen" in *" $name "*) return 1;; esac
+   seen="$seen$name "
+   printf '%s\n' "$rows" | awk -v f="$name" -v op="$mode" '$1==f && (op=="delete" || $8==1) {ok=1} END{exit !ok}' || return 1
+   for side in "$name.json" "$name.sha256"; do
+     [ ! -e "$side" ] || [ -f "$side" ] || return 1
+   done
+ done
+ for name in "$@"; do
+   erase_set "$name" || { echo "Ошибка удаления / Removal failed: $name"; return 1; }
+   history "archive removed $name"
+ done
+)
 hash_pair() {
  a=$(sha256sum "$1") && b=$(sha256sum "$2") || return 1
  printf '%s %s\n' "${a%% *}" "${b%% *}"
@@ -713,6 +765,7 @@ run() {
   botstore) save_bot ;;
   botclear) rm -f "$telegram" "$state/sent" "$state/telegram.input" ;;
   bottest) send_bot 'OpenWrt · Проверочное сообщение от «Пакеты группой»' && echo 'Telegram подтвердил отправку' ;;
+  manage) manage "$@" ;;
   retention) retention "$@" ;;
   verify|manifest) inspect "$@" ;;
   check) fetch_release && echo "$latest $digest $channel $verification" ;;
@@ -752,7 +805,7 @@ case "$1" in
  info) echo "batchpkg=$version · Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
        [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
- guardtest|confirm|monitor|autoscan|botstore|botclear|bottest|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
+ guardtest|confirm|monitor|autoscan|botstore|botclear|bottest|manage|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
  *) exit 2 ;;
 esac
 exec 9>"$state/lock"
