@@ -15,21 +15,23 @@ Select packages, review the combined APK plan and apply changes in one operation
 
 The previews show the stable release with sample data. Your LuCI theme determines the final appearance.
 
-## OpenWrt 24.10 · OPKG · 1.1.0-beta.2
+## OpenWrt 24.10 · OPKG · 1.1.0-beta.3
 
 **Experimental package changes.** Refresh indexes and select up to 50 packages in Updates or Available. Review versions and additional dependencies. Open Installed → Details to remove or reinstall one package. Reinstall removes the package first and requires the same version. Protected packages are blocked even as dependencies. OpenWrt 23.05 is unsupported.
 
 Keep an independent backup and wired access. OPKG can download packages repeatedly during preview, recheck and commit. Disk budgeting uses four times the download size plus 64 KiB per package and a default 4 MiB reserve. This is an estimate. Partial changes are possible. No OPKG recovery timer or package rollback is provided.
 
-One pre-operation configuration backup is kept in `/tmp/luci-batchpkg/opkg-backup.tar.gz`. Download it before the next operation or reboot and protect its secrets. External storage, scheduling and self-update are unavailable in OPKG mode. Upgrade beta.1 using the same installation method without uninstalling first.
+By default one pre-operation configuration backup is kept in `/tmp/luci-batchpkg/opkg-backup.tar.gz`. Download it before the next operation or reboot and protect its secrets. External storage, scheduling and self-update are unavailable in OPKG mode. Upgrade beta.1 or beta.2 using the same installation method without uninstalling first.
 
-Choose the IPK from the [prerelease](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.1.0-beta.2) or run this command as root over SSH. It checks SHA-256 and restarts rpcd. Sign back in to LuCI.
+In beta.3 for OPKG and APK, open **Settings**, check “Disable automatic backup before package changes” and click “Save backup setting”. This affects installs, upgrades, reinstalls and removals until cleared, even across reboots. Existing backups, free space checks, manual and scheduled APK backups stay intact. Clear and save the option after use.
+
+Choose the IPK from the [prerelease](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.1.0-beta.3) or run this command as root over SSH. It checks SHA-256 and restarts rpcd. Sign back in to LuCI.
 
 ```sh
-( f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/v1.1.0-beta.2/versions/batchpkg-1.0.102.sh && echo "9f34afc6a0231c04694a0a01c9f84290ec8732c443c3f460a72793747c3369f9  $f" | sha256sum -c - && sh "$f" )
+( f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/v1.1.0-beta.3/versions/batchpkg-1.0.103.sh && echo "8823fed5f39bd93135f34d9b8e59cafd3d721a5b58fb4a0c528ad7346454f250  $f" | sha256sum -c - && sh "$f" )
 ```
 
-Remove a script installation using the same verified [installer](versions/batchpkg-1.0.102.sh) with the `remove` argument. For IPK use `opkg remove luci-app-batchpkg`. APK features remain available on 25.12. Numeric package version 1.0.102. Stable and Development stay on 1.0.0. [Older installers](versions/). The rest of this guide covers **25.12 with APK**.
+Remove a script installation using the same verified [installer](versions/batchpkg-1.0.103.sh) with the `remove` argument. For IPK use `opkg remove luci-app-batchpkg`. APK features remain available on 25.12. Numeric package version 1.0.103. Stable and Development stay on 1.0.0. [Older installers](versions/). The rest of this guide covers **25.12 with APK**.
 
 ## Install Stable 1.0.0
 

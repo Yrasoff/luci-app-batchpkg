@@ -149,8 +149,8 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + tr(' (код ',' (code ') + status[1] + ')' : data || tr('Нет ответа','No response'));
  return data.slice(0,status.index);
 }
-const VERSION='1.0.102';
-const RELEASE='1.1.0-beta.2';
+const VERSION='1.0.103';
+const RELEASE='1.1.0-beta.3';
 const groups=[tr('Обычные','Regular'),tr('Интерфейс','Interface'),tr('Сеть','Network'),tr('Критические','Critical')];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=[tr('Обзор','Overview'),tr('Обновления','Updates'),tr('Установленные','Installed'),tr('Доступные','Available'),tr('Исключения','Exclusions'),tr('Резервные копии','Backups'),tr('История','History'),tr('Настройки','Settings'),tr('О приложении','About')];
@@ -257,7 +257,7 @@ return view.extend({
    finally { if(timer) clearInterval(timer);busy=false;ui.hideModal(); }
    if(typeof next==='function') {try {next();} catch(err){show(err.message,'',true);}}
   }
-  let storeKey='ram', ready=true, folder='', drives=[];
+  let skipBackup=false, storeKey='ram', ready=true, folder='', drives=[];
   function locationText(){
    if(storeKey==='ram') return '/tmp/luci-batchpkg/config.tar.gz';
    const match=drives.find(([key])=>key===storeKey);
@@ -273,7 +273,8 @@ return view.extend({
    const info=await read('info');
    if(liveVersion(info)!==VERSION) throw Error(tr('На роутере ','Router version ')+(liveVersion(info)||tr('другая версия','different version'))+tr(', в браузере ',', browser version ')+VERSION+tr('. Заново откройте «Пакеты группой» через меню LuCI.','. Reopen Batch packages from the LuCI menu.'));
    held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
-   const [backend,os,cpu,device]=info.split('\n')[0].split('\t');
+   const [backend,os,cpu,device,backupMode]=info.split('\n')[0].split('\t');
+   skipBackup=backupMode==='off';
    opkg=backend.endsWith(' opkg');release=os;arch=cpu;model=device;
    readonly=!L.hasViewPermission();
    if(opkg)return;
@@ -580,6 +581,7 @@ return view.extend({
    return held.has(n)||group(n)===3||/^(kernel|kmod|opkg|libopkg|ucode|libucode|ubus|libblobmsg|libjson|libnl|libpthread|libwolfssl|libcrypto|libssl|liblua|lua|libc-|musl|flock$|usign$|ca-bundle$|ca-certificates$|uclient|libuclient|libiwinfo|iw$|iw-|wifi-|wireless-|wpa-|ppp|nft|iptables|ip-|fwtool$|jshn$|mtd$|block-mount$|mount-|sysupgrade|luci-lib-|luci-mod-|luci-proto-|luci-app-(firewall|package-manager|batchpkg)$|luci$|luci-base$|rpcd|uhttpd|dropbear|openssh-server|netifd$|dnsmasq|odhcp|firewall|wpad|hostapd|uci$|fstools$|logd$|jsonfilter$|cgi-io$)/.test(n);
   }
   function opkgPreview(args,names,hidden,verb){
+   const operation=args[skipBackup?1:0];
    if(names.length>50){show(tr('Выберите до 50 пакетов.','Select up to 50 packages.'),'',true);return;}
    task(tr('OPKG · Проверка зависимостей','OPKG · Checking dependencies'),async()=>{
     const lines=(await execute(['preview',...args])).trim().split('\n');
@@ -595,17 +597,18 @@ return view.extend({
      E('strong',{},[txt(hidden?tr('Скрыто фильтром · ','Hidden by filter · ')+hidden:'')]),
      table([tr('Пакет','Package'),tr('Было','Before'),tr('Будет','After'),tr('Категория','Category')],
       rows.map(([n,a,b])=>[n+(chosen.has(n)?'':tr(' · зависимость',' · dependency')),a,b,badge(n)])),
-     E('p',{},[txt(tr('OPKG повторит проверку и может скачать пакеты несколько раз. Перед применением будет сохранена одна временная копия настроек в /tmp. Возможны частичные изменения и потеря связи. Автоотката нет.','OPKG will recheck the plan and may download packages multiple times. One temporary configuration backup will be kept in /tmp. Partial changes and lost access are possible. No automatic rollback.'))]),
-     E('strong',{},[txt(args[0]==='fix'?tr('Переустановка сначала удалит пакет.','Reinstallation removes the package first.'):'')]),
+     E('p',{},[txt(tr('OPKG повторит проверку и может скачать пакеты несколько раз. Возможны частичные изменения и потеря связи. Автоотката нет.','OPKG will recheck the plan and may download packages multiple times. Partial changes and lost access are possible. No automatic rollback.'))]),
+     skipBackup?backupWarning():E('p',{},[txt(tr('Перед применением будет сохранена одна временная копия настроек в /tmp.','One temporary configuration backup will be kept in /tmp.'))]),
+     E('strong',{},[txt(operation==='fix'?tr('Переустановка сначала удалит пакет.','Reinstallation removes the package first.'):'')]),
      bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),action(verb,()=>{
       ui.hideModal();
       task(tr('Применение OPKG','Applying OPKG plan'),async()=>{
        try {
         last=await execute(['apply',token,...args]);
-        removeSelection(args[0]==='add',names);
+        removeSelection(operation==='add',names);
         show(tr('OPKG завершил операцию. Изменено пакетов · ','OPKG finished. Packages changed · ')+rows.length,last);
        } finally {
-        tab=['fix','del'].includes(args[0])?2:1;
+        tab=['fix','del'].includes(operation)?2:1;
         await reload();draw();
        }
       },true);
@@ -615,7 +618,7 @@ return view.extend({
   }
   function preview(add,names,hidden=0,op=add?'add':'upgrade'){
    if(!names.length||readonly) return;
-   const args=[op,...names];
+   const args=skipBackup?['no-backup',op,...names]:[op,...names];
    const verb={add:tr('Установить','Install'),upgrade:tr('Обновить','Upgrade'),del:tr('Удалить','Remove'),fix:tr('Переустановить','Reinstall')}[op];
    if(opkg)return opkgPreview(args,names,hidden,verb);
    task(tr('Проверка зависимостей','Checking dependencies'),async()=>{
@@ -634,7 +637,7 @@ return view.extend({
       cards([[tr('Выбрано','Selected'),names.length],[tr('Зависимости','Dependencies'),extra.length],[tr('Загрузка','Download'),plan.download],[tr('Изменение места','Disk change'),plan.space],[tr('Свободно','Free'),size(stats[0]*1024)]]),
       E('p',{},[txt(tr('По плану с зависимостями · ','Including dependencies · ')+breakdown(plan.rows.map(r=>r[0])))]),
       E('strong',{},[txt(hidden?tr('Включены скрытые фильтром пакеты: ','Includes hidden selections: ')+hidden+'.':'')]),
-      E('p',{},[txt(tr('APK проверил зависимости. Копия настроек перед изменением: ','APK checked dependencies. Settings backup before applying: ')+locationText()+tr('. Копия не содержит файлы пакетов.','. Backup excludes package binaries.'))]),
+      skipBackup?backupWarning():E('p',{},[txt(tr('APK проверил зависимости. Копия настроек перед изменением: ','APK checked dependencies. Settings backup before applying: ')+locationText()+tr('. Копия не содержит файлы пакетов.','. Backup excludes package binaries.'))]),
       bar(txt(tr('Таймер подтверждения доступа','Access confirmation timer')),guardChoice),
       E('small',{},[txt(tr('При включённом таймере подтвердите доступ после операции, даже если APK вернул ошибку. Иначе роутер попробует восстановить прежние настройки сети, Wi-Fi, DHCP, firewall, SSH и LuCI. Пакеты останутся изменёнными. Не перезагружайте роутер и не меняйте настройки до подтверждения.','If enabled, confirm access after the operation even if APK reports an error. Otherwise the router will try to restore network, Wi-Fi, DHCP, firewall, SSH and LuCI settings. Package versions will remain changed. Do not reboot or edit settings before confirming.'))]),
       E('strong',{},[txt(risk.length?tr('⚠ Возможна потеря доступа. Проверьте ','⚠ Access may be lost. Check ')+risk.join(', '):'')]),
@@ -1064,7 +1067,22 @@ return view.extend({
      link(tr('Сообщить об ошибке','Report an issue'),'/issues/new'),link('MIT','/blob/main/LICENSE')),
     E('p',{},[txt(tr('Не прикладывайте к отчётам архивы настроек, токены, пароли и адреса устройств.','Remove configuration archives, tokens, passwords and device addresses from issue reports.'))]));
   }
+  function backupWarning(){
+   return E('strong',{},[txt(tr('⚠ Автокопирование отключено. Новая копия настроек перед изменением пакетов не создаётся.','⚠ Automatic backup is off. No new configuration backup will be made before package changes.'))]);
+  }
+  function backupSwitch(){
+   const label=tr('Отключить автоматическую копию перед изменением пакетов','Disable automatic backup before package changes');
+   const box=E('input',{type:'checkbox','aria-label':label});
+   box.checked=skipBackup;box.disabled=readonly;
+   panel.append(E('h3',{},[txt(tr('Резервная копия настроек','Configuration backup'))]),
+    bar(E('label',{},[box,txt(' '+label)]),action(tr('Сохранить параметр копирования','Save backup setting'),()=>task(tr('Настройки','Settings'),async()=>{
+     await execute(['settings','backup',box.checked?'off':'on']);await settings();draw();show(tr('Настройки сохранены','Settings saved'));
+    }),true)),
+    E('p',{},[txt(tr('Настройка сохраняется после перезагрузки. Существующие архивы останутся на месте. Проверка свободного места продолжит работать.','This setting persists across reboots. Existing backups are kept. Free space checks remain active.'))]));
+   if(skipBackup)panel.append(backupWarning());
+  }
   function options(){
+   backupSwitch();
    monitorControls();
    storagePicker();
    const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':tr('Резерв МиБ','Reserve MiB')});
@@ -1116,7 +1134,7 @@ return view.extend({
    });
   }
   function navigation(){
-   const visible=tabs.map((name,i)=>[i,name]).filter(([i])=>!opkg||i<4||i===8);
+   const visible=tabs.map((name,i)=>[i,name]).filter(([i])=>!opkg||i<4||i===7||i===8);
    if(!compact.matches){nav.replaceChildren(bar(...visible.map(([i,label])=>button(label,()=>open(i),tab===i))));return;}
    const picker=select(visible,tab,value=>{picker.value=String(tab);open(+value);});
    picker.setAttribute('aria-label',tr('Раздел приложения','Application section'));
@@ -1138,14 +1156,15 @@ return view.extend({
     bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),
      button(tr('Перечитать','Reload'),()=>refresh(false)),
      action(tr('Скачать копию настроек','Download configuration backup'),()=>task(tr('Скачивание','Downloading'),()=>download()),false,!+stats[5])),
-    E('small',{},[txt(tr('OPKG · До 50 пакетов. Защищённые пакеты заблокированы. Копия настроек перезаписывается перед операцией и хранится до перезагрузки.','OPKG · Up to 50 packages. Protected packages are blocked. The backup is replaced before each operation and lost on reboot.'))]));
+    skipBackup?backupWarning():E('small',{},[txt(tr('OPKG · До 50 пакетов. Защищённые пакеты заблокированы. Копия настроек перезаписывается перед операцией и хранится до перезагрузки.','OPKG · Up to 50 packages. Protected packages are blocked. The backup is replaced before each operation and lost on reboot.'))]));
    navigation();reflow=null;panel.replaceChildren();
    if(tab===0){
     const counts=groups.map(()=>0);
     for(const n of updates.keys()) counts[group(n)]++;
     panel.append(systemCards(),E('h3',{},[txt(tr('Обновления по категориям','Updates by category'))]),
      cards(groups.map((g,i)=>[g,counts[i],()=>open(1,i),colors[i]])));
-   }else if(tab===8)about();
+   }else if(tab===7)backupSwitch();
+   else if(tab===8)about();
    else packages(category);
   }
   function draw(category=-1){

@@ -54,12 +54,12 @@ esac''')
         assert f"const VERSION='{old}'" in cached
         (root/'etc/batchpkg.settings').write_text(f'4 {channel}\n')
         args = [helper,'selfupdate',version,digest]
-        if old in ('0.5.1','0.5.2','0.5.3','0.6.0','0.7.0','0.8.0','0.9.0','0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101'):
+        if old in ('0.5.1','0.5.2','0.5.3','0.6.0','0.7.0','0.8.0','0.9.0','0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101','1.0.102'):
             args.extend([channel,'https'])
         result = subprocess.check_output(args, env=env, text=True)
         assert 'BATCHPKG_STATUS=0' in result, result
         assert f'version={version}\n' in helper.read_text()
-        if old in ('0.7.0','0.8.0','0.9.0','0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101'):
+        if old in ('0.7.0','0.8.0','0.9.0','0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101','1.0.102'):
             assert json.loads((root / 'tmp/luci-batchpkg/config.tar.gz.json').read_text())[0]['name']=='busybox'
         menu = json.loads((root / 'usr/share/luci/menu.d/luci-app-batchpkg.json').read_text())
         module = menu['admin/system/batchpkg']['action']['path']
@@ -68,9 +68,9 @@ esac''')
         assert (root / 'etc/batchpkg.excludes').read_text() == 'keep-me\n'
         print(old,'->',version,channel,'OK')
 
-for v in ('0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0','0.7.0','0.8.0','0.9.0','0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101'):
+for v in ('0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0','0.7.0','0.8.0','0.9.0','0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101','1.0.102'):
     upgrade(v)
 
 if (base/'channels/stable.txt').read_text().split()[0] == version:
-    for v in ('0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101'):
+    for v in ('0.9.1','0.99.1','0.99.2','0.99.3','1.0.0','1.0.101','1.0.102'):
         upgrade(v,'stable')

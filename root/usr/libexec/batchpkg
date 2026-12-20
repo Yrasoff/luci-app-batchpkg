@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=1.0.102
+version=1.0.103
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -14,13 +14,26 @@ valid_settings() {
  [ "$1" -ge 4 ] && [ "$1" -le 4096 ] || return 1
  case "$2" in stable|development) return 0;; *) return 1;; esac
 }
-if [ -f "$prefs" ] && read -r mb track < "$prefs" && valid_settings "$mb" "$track"; then
+autobackup=on
+if [ -f "$prefs" ] && read -r mb track policy < "$prefs" && valid_settings "$mb" "$track"; then
  reserve=$mb
  channel=$track
+ [ "$policy" != off ] || autobackup=off
 fi
 preferences() {
- [ "$#" = 2 ] && valid_settings "$@" || return 2
+ [ "$#" = 2 ] || return 2
+ if [ "$1" = backup ]; then
+   case "$2" in on|off) autobackup=$2;; *) return 2;; esac
+   set -- "$reserve" "$channel"
+ fi
+ valid_settings "$@" || return 2
+ if [ "$autobackup" = off ]; then set -- "$1" "$2 off"; fi
  printf '%s %s\n' "$1" "$2" > "$prefs.new" && mv "$prefs.new" "$prefs"
+}
+backup_mode() {
+ if [ "$autobackup" = "$1" ]; then return 0; fi
+ echo 'Настройки копирования изменились. Перечитайте список / Backup settings changed. Reload the list'
+ return 1
 }
 is_newer() {
  awk -v nextver="$1" -v now="$version" 'BEGIN{
@@ -724,6 +737,12 @@ transaction() {
  if [ "$action" = apply ] && [ "$1" = guarded ]; then
    case "$2" in 120|180|300|600) seconds=$2; shift 2 ;; *) return 2;; esac
  fi
+ if [ "$1" = no-backup ]; then
+   backup_mode off || return 1
+   shift
+ else
+   backup_mode on || return 1
+ fi
  case "$1" in add|upgrade|del|fix) op=$1; shift ;; *) return 2;; esac
  [ "$#" -gt 0 ] || return 2
  for name do
@@ -738,13 +757,13 @@ transaction() {
    ;;
  esac
  stage 'Проверка зависимостей и места'
- (enter_store) 2>/dev/null || { echo 'Подключите диск для копий или смените хранилище'; return 1; }
+ [ "$autobackup" = off ] || (enter_store) 2>/dev/null || { echo 'Подключите диск для копий или смените хранилище'; return 1; }
  invoke_apk simulate "$@" > "$state/simulation" 2>&1
  rc=$?
  if [ "$action" = preview ] || [ "$rc" != 0 ]; then cat "$state/simulation"; fi
  [ "$rc" = 0 ] || return "$rc"
  check_plan "$@" && kernel_guard || return 1
- { printf '%s\n' "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
+ { printf '%s\n' "$autobackup" "$op" "$@"; cat "$state/simulation"; } > "$state/request" || return 1
  if [ "$action" = preview ]; then
    mv "$state/request" "$state/confirmed"
    return $?
@@ -752,7 +771,8 @@ transaction() {
  [ -s "$state/confirmed" ] && [ "$(cat "$state/request")" = "$(cat "$state/confirmed")" ] || { echo 'План изменился. Откройте его заново.'; return 1; }
  rm -f "$state/confirmed" || return 1
  history "Начало $op ($#)"
- backup || return 1
+ if [ "$autobackup" = on ]; then backup || return 1
+ else history "APK · без резервной копии"; fi
  before=$(health)
  rm -f "$state/decision"
  if [ "$seconds" != 0 ]; then
@@ -834,7 +854,13 @@ opkg_plan() {
    if(!removed || old!="-" || new!=original) bad=1
    old=original
   }
-  if(seen[name]++ || (mode=="remove" && (!(name in want)||new!="-"))) bad=1
+  # OPKG --noaction may revisit a shared dependency for each requested package.
+  if(name in seen){
+    if(($1!="Upgrading" && $1!="Installing") || seen[name]!=$0) bad=1
+    next
+  }
+  seen[name]=$0
+  if(mode=="remove" && (!(name in want)||new!="-")) bad=1
   if(name in want && ((mode=="install" && old!="-") || (mode=="upgrade" && old=="-"))) bad=1
   print name,old,new
  }
@@ -859,6 +885,12 @@ opkg_transaction() (
    [ -n "$token" ] && [ -s "$state/opkg.confirm" ] && [ "$token" = "$(cat "$state/opkg.confirm")" ] || { echo 'Повторите проверку / Review again'; return 1; }
  fi
  rm -f "$state/opkg.confirm" || return 1
+ if [ "$1" = no-backup ]; then
+   backup_mode off || return 1
+   shift
+ else
+   backup_mode on || return 1
+ fi
  case "$1" in add) op=install;; upgrade) op=upgrade;; del) op=remove;; fix) op=reinstall;; *) return 2;; esac
  shift
  [ "$#" -gt 0 ] && [ "$#" -le 50 ] || { echo 'Выберите от 1 до 50 пакетов / Select 1–50 packages'; return 2; }
@@ -897,7 +929,7 @@ opkg_transaction() (
  free=$(free_kb /); ram=$(free_kb /tmp)
  [ "$free" -ge "$((budget+reserve*1024))" ] && [ "$ram" -ge "$((download+4096))" ] || { echo 'Недостаточно места / Not enough space'; return 1; }
  [ "$revision" = "$(opkg_revision)" ] || { echo 'Индексы изменились / Indexes changed'; return 1; }
- { printf '%s\n' "$revision" "$op" "$@" "$download" "$budget"; cat "$state/opkg.rows"; } >"$state/opkg.request" || return 1
+ { printf '%s\n' "$revision" "$autobackup" "$op" "$@" "$download" "$budget"; cat "$state/opkg.rows"; } >"$state/opkg.request" || return 1
  digest=$(sha256sum "$state/opkg.request") || return 1
  digest=${digest%% *}
  if [ "$action" = preview ]; then
@@ -907,8 +939,10 @@ opkg_transaction() (
    return $?
  fi
  [ "$token" = "$digest" ] || { echo 'План изменился / Plan changed'; return 1; }
- stage 'Сохранение конфигурации'
- opkg_backup || { echo 'Ошибка резервного копирования / Backup failed'; return 1; }
+ if [ "$autobackup" = on ]; then
+   stage 'Сохранение конфигурации'
+   opkg_backup || { echo 'Ошибка резервного копирования / Backup failed'; return 1; }
+ else history "OPKG · без резервной копии"; fi
  [ "$revision" = "$(opkg_revision)" ] || { echo 'Повторите проверку / Review again'; return 1; }
  stage 'OPKG · применение'
  invoke_opkg apply "$@"
@@ -930,7 +964,7 @@ if [ -r /etc/openwrt_release ]; then
  esac
 fi
 if [ "$1" = info ]; then
- printf 'batchpkg=%s %s\t%s\t%s\t%s\n' "$version" "$platform" "$DISTRIB_RELEASE" "$DISTRIB_ARCH" "$(cat /tmp/sysinfo/model 2>/dev/null)"
+ printf 'batchpkg=%s %s\t%s\t%s\t%s\t%s\n' "$version" "$platform" "$DISTRIB_RELEASE" "$DISTRIB_ARCH" "$(cat /tmp/sysinfo/model 2>/dev/null)" "$autobackup"
  if [ -f "$holds" ]; then cat "$holds"; fi
  exit 0
 fi
@@ -950,11 +984,14 @@ if [ "$platform" = opkg ]; then
      exec /bin/opkg info "$2" ;;
    download) [ -s "$state/opkg-backup.tar.gz" ] || exit 1; exec cat "$state/opkg-backup.tar.gz" ;;
    progress|history) [ ! -f "$state/$1" ] || cat "$state/$1" ;;
-   preview|apply|refresh)
+   preview|apply|refresh|settings)
      action=$1; shift
      exec 9>"$state/lock"
      flock -n 9 || { echo 'OPKG busy'; exit 1; }
-     if [ "$action" = refresh ]; then
+     if [ "$action" = settings ]; then
+       [ "$1" = backup ] || exit 2
+       preferences "$@"
+     elif [ "$action" = refresh ]; then
        [ "$#" = 0 ] || exit 2
        rm -f "$state/opkg.confirm"
        /bin/opkg update 2>&1

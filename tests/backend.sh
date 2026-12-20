@@ -102,6 +102,15 @@ SIZE=0 check 0 preview upgrade app
 grep -q 'Дополнительно по APK: 0 КиБ' <<END
 $out
 END
+check 1 preview no-backup upgrade app
+check 0 settings backup off
+check 0 settings 4 development
+grep -qx '4 development off' "$d/prefs"
+check 1 preview upgrade app
+check 0 preview no-backup upgrade app
+BAD=1 check 0 apply no-backup upgrade app
+check 0 settings backup on
+grep -qx '4 development' "$d/prefs"
 check 2 settings 0 stable
 check 2 settings 4 other
 check 0 settings 64 development

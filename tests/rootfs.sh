@@ -62,7 +62,13 @@ sudo chroot "$root" /bin/sh -ec '
  usign -S -m /tmp/joined -s /tmp/sec -x /var/opkg-lists/bp.sig
  gzip -c /tmp/joined >/var/opkg-lists/bp
  opkg list-upgradable
- commit upgrade bp-a bp-b
+ run settings backup off
+ mv /tmp/test-bin/sysupgrade /tmp/saved-backup-command
+ printf "#!/bin/sh\\nexit 1\\n" >/tmp/test-bin/sysupgrade
+ chmod +x /tmp/test-bin/sysupgrade
+ commit no-backup upgrade bp-a bp-b
+ mv /tmp/saved-backup-command /tmp/test-bin/sysupgrade
+ run settings backup on
  test "$(cat /bp-a)" = 2
  test "$(cat /bp-b)" = 2
  commit fix bp-b

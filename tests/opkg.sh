@@ -10,6 +10,16 @@ echo "$*" >> "$d/log"
 case "$*" in
  'status luci-app-batchpkg') exit 1 ;;
  update) exit 0 ;;
+ '--noaction upgrade luci-app-vantage luci-app-vantage-aps luci-app-vantage-traffic')
+    for pkg in luci-app-vantage luci-app-vantage-aps luci-app-vantage-traffic; do
+      echo "Upgrading $pkg on root from 1.3.9-r1 to 1.4.1-r1..."
+      echo "Downloading https://anothadev.github.io/luci-theme-vantage/24.10/${pkg}_1.4.1-r1_all.ipk"
+      if [ "$pkg" != luci-app-vantage ]; then
+        echo "Upgrading luci-app-vantage on root from 1.3.9-r1 to ${NEXT:-1.4.1-r1}..."
+      fi
+    done ;;
+ 'info luci-app-vantage'*) echo 'Version: 1.4.1-r1'; echo 'Size: 1024' ;;
+ 'upgrade luci-app-vantage luci-app-vantage-aps luci-app-vantage-traffic') touch "$d/upgraded" ;;
  '--noaction install htop')
     echo 'Installing htop (1) to root...'
     case "$BAD" in
@@ -22,7 +32,10 @@ case "$*" in
     if [ "$BAD" = space ]; then echo 'Size: 9999999999'; else echo 'Size: 2048'; fi
     if [ "$BAD" = essential ]; then echo 'Essential: yes'; fi ;;
  'install htop') touch "$d/committed";exit 0 ;;
- list-installed) echo 'busybox - 1.36.1-r2' ;;
+ list-installed) echo 'busybox - 1.36.1-r2'
+    if [ -f "$d/upgraded" ]; then
+      for pkg in luci-app-vantage luci-app-vantage-aps luci-app-vantage-traffic; do echo "$pkg - 1.4.1-r1"; done
+    fi ;;
  list-upgradable) echo 'dnsmasq - 2.90-r4 - 2.93-r1' ;;
  list) echo 'htop - 3.2.2-r1 - Process monitor' ;;
  'info dnsmasq'|'status dnsmasq') echo 'Package: dnsmasq' ;;
@@ -95,6 +108,27 @@ echo "$result" | grep -q 'Changes may be partial'
 test -f "$d/committed"
 "$helper" download | tar -tzf - | grep -q log
 check 1 apply "$token" add htop
+set -- upgrade luci-app-vantage luci-app-vantage-aps luci-app-vantage-traffic
+NEXT=1.5.0-r1 check 1 preview "$@"
+check 0 preview "$@"
+echo "$result" | grep -q '^OPKG .* 3 204 '
+test "$(echo "$result" | grep -c '^luci-app-vantage ')" = 1
+token=$(echo "$result" | awk 'NR==1 {print $2}')
+"$helper" download >"$d/previous"
+check 2 settings backup invalid
+check 1 preview no-backup "$@"
+check 0 preview "$@"
+check 0 settings backup off
+check 1 apply "$token" no-backup "$@"
+test ! -f "$d/upgraded"
+check 1 preview "$@"
+check 0 preview no-backup "$@"
+token=$(echo "$result" | awk 'NR==1 {print $2}')
+FAIL_BACKUP=1 check 0 apply "$token" no-backup "$@"
+test -f "$d/upgraded"
+"$helper" download | cmp - "$d/previous"
+check 0 settings backup on
+check 1 preview no-backup "$@"
 sh "$d/install" remove
 test ! -e "$helper"
 echo "DISTRIB_RELEASE='23.05.5'" > "$d/etc/openwrt_release"

@@ -1,9 +1,9 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-batchpkg
-PKG_VERSION:=1.0.102
+PKG_VERSION:=1.0.103
 PKG_RELEASE:=1
-APP_RELEASE:=1.1.0-beta.2
+APP_RELEASE:=1.1.0-beta.3
 PKG_LICENSE:=MIT
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
 

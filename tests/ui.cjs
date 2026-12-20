@@ -31,12 +31,12 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const data={protection:'idle - 0',monitoring:'off 8 no yes',policy:'off 3 0 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 123 8 10 0\nconfig-20261219-050000-abc123.tar.gz managed 0 0 123 9 10 0\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'1.0.102 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'1.0.103 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const writes=[];
  const fs={write:async(...a)=>writes.push(a),exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'1.0.102')+' '+data.info;
+  if(cmd==='info') return 'batchpkg='+(data.live||'1.0.103')+' '+data.info;
   calls.push(args);
   if(cmd==='apply'&&op==='guarded')data.protection='pending guard.123abc '+pack[0]+'\nДо: WAN активна: да · LAN активна: да\nПосле: WAN активна: нет · LAN активна: да';
   if(cmd==='confirm'){data.protection=data.protection.replace('pending guard.123abc 180','idle - 0')+'\nДоступ подтверждён.';return 'OK\nBATCHPKG_STATUS=0\n';}
@@ -253,9 +253,10 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  assert(find("Refresh indexes").disabled);
  await click("Overview");assert(find("Test guard").disabled);
  const opkgData={
+  settings:'ok\nBATCHPKG_STATUS=0\n',
   preview:'OPKG '+'e'.repeat(64)+' 100 528 32256\nluci-app-vantage 1.3.9-r1 1.4.0-r1\nlibdemo - 1\n\nBATCHPKG_STATUS=0\n',
   apply:'OK\nBATCHPKG_STATUS=0\n',
-  info:'batchpkg=1.0.102 opkg\t24.10.4\tmipsel_24kc\tXiaomi Mi Router 3G\n',
+  info:'batchpkg=1.0.103 opkg\t24.10.4\tmipsel_24kc\tXiaomi Mi Router 3G\n',
   stats:'32256 123084 6.6.110 0 preview 0 0 0',
   installed:'dnsmasq - 2.90-r4\ncgi-io - 2022.08.10~901b0f04-r21\n',
   updates:'\nluci-app-vantage - 1.3.9-r1 - 1.4.0-r1\ncgi-io - 2022.08.10~901b0f04-r21 - 2026.07.21~31cb3c89-r1\ndnsmasq - 2.90-r4 - 2.93-r1\n',
@@ -265,11 +266,17 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  };
  const requests=[];
  const opkgView=new Function("view","E","fs","ui","L",code)({extend:x=>x},E,{
-  exec_direct:async(_,args)=>{requests.push(args[0]);return opkgData[args[0]];}
+  exec_direct:async(_,args)=>{requests.push(args[0]);
+   if(args[0]==='settings'){
+    assert.deepEqual(args,['settings','backup','off']);
+    opkgData.info=opkgData.info.trimEnd()+'\toff\n';
+   }
+   if(args[0]==='preview'&&requests.includes('settings'))assert.equal(args[1],'no-backup');
+   return opkgData[args[0]];}
  },ui,{hasViewPermission:()=>true});
  main.replaceChildren(opkgView.render());await tick();
  assert(contains('2.90-r4')&&contains('2.93-r1')&&contains('2026.07.21~31cb3c89-r1'));
- assert(find('Refresh indexes')&&!find('Settings')&&!find('Backups')&&!find('Exclude'));
+ assert(find('Refresh indexes')&&find('Settings')&&!find('Backups')&&!find('Exclude'));
  assert(checkbox('dnsmasq').disabled&&checkbox('cgi-io').disabled);
  const vantage=checkbox('luci-app-vantage');assert(!vantage.disabled);vantage.checked=true;vantage.onchange();
  await click('Review selected');assert(contains('OPKG plan · 2')&&contains('libdemo · dependency'));
@@ -281,6 +288,15 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  await click('Close');await click('Available');
  assert(contains('htop')&&!contains('dnsmasq'));
  await click('Overview');assert(contains('Xiaomi Mi Router 3G')&&contains('24.10.4')&&contains('mipsel_24kc'));
+ await click('Settings');
+ const skip=checkbox('Disable automatic backup before package changes');
+ assert(!skip.checked);skip.checked=true;await click('Save backup setting');
+ assert(contains('Automatic backup is off'));
+ await click('Updates');
+ const again=checkbox('luci-app-vantage');again.checked=true;again.onchange();
+ await click('Review selected');
+ assert(contains('OPKG plan · 2')&&!contains('One temporary configuration backup'));
+ await click('Cancel');
  assert(requests.every(cmd=>Object.hasOwn(opkgData,cmd)),requests.join(','));
  console.log("UI OK");
 })();

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0-beta.3 · OPKG и APK
+
+OPKG учитывает одинаковые строки установки и обновления общей зависимости один раз, включая случай Vantage. Противоречивые версии и неполные планы блокируются.
+
+В настройках OPKG и APK можно отключить автоматическую копию перед изменением пакетов. По умолчанию она включена. Выбор сохраняется после перезагрузки. При отключении план показывает предупреждение. Проверка места остаётся обязательной.
+
+OPKG now counts identical install or upgrade lines once and rejects conflicting plans. Settings lets you disable pre-transaction backups for OPKG and APK. Backups default to enabled. The setting persists across reboots. Keep an independent backup.
+
+[Инструкция](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.1.0-beta.3/README.md) · [English](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.1.0-beta.3/README.en.md)
+
 ## 1.1.0-beta.2 · OPKG
 
 OpenWrt 24.10 — обновление индексов, групповая установка и обновление до 50 пакетов, удаление и переустановка по одному. Перед подтверждением показываются зависимости и примерная потребность в месте. Защищённые пакеты блокируются. Перед изменением сохраняется одна временная копия настроек. Возможны частичные изменения. Автоматического отката нет.
