@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0 · Stable
+
+Первый стабильный выпуск для OpenWrt 25.12 с APK. Включает все исправления 1.0.0-rc.3.
+
+- Групповая установка и обновление с проверкой плана APK, исключениями и выбором пакетов по категориям.
+- Резервные копии на внешнем диске, проверка и сравнение архивов, закрепление и очистка по лимиту. Поддерживаются системы без `stat`.
+- Контроль доступа по таймеру для выбранных файлов конфигурации. Версии пакетов не восстанавливаются.
+- Русский и английский интерфейсы, мобильная разметка и проверка обновлений по расписанию.
+
+При установке скриптом выберите **Настройки → Канал приложения → Stable → Сохранить → Проверить обновления**. Для установки через APK используйте пакетный менеджер. Перед обновлением сохраните независимую копию настроек.
+
+First stable release for OpenWrt 25.12 with APK. Includes batch operations, plan previews, exclusions, drive backups, retention, scheduled checks and a bilingual mobile UI. The optional access timer restores selected configuration files only. Script users can switch to Stable and check for updates. APK users should update through APK.
+
+[Инструкция](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.0.0/README.md) · [English guide](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.0.0/README.en.md)
+
 ## 1.0.0-rc.3 · Development
 
 - Исправлено отображение архивов и применение лимита на OpenWrt без stat. Установка дополнительных пакетов не требуется.
