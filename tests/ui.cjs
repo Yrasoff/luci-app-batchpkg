@@ -31,12 +31,12 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const data={protection:'idle - 0',monitoring:'off 8 no yes',policy:'off 3 0 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 123 8 10 0\nconfig-20261219-050000-abc123.tar.gz managed 0 0 123 9 10 0\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'0.99.2 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'0.99.3 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const writes=[];
  const fs={write:async(...a)=>writes.push(a),exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'0.99.2')+' '+data.info;
+  if(cmd==='info') return 'batchpkg='+(data.live||'0.99.3')+' '+data.info;
   calls.push(args);
   if(cmd==='apply'&&op==='guarded')data.protection='pending guard.123abc '+pack[0]+'\nДо: WAN активна: да · LAN активна: да\nПосле: WAN активна: нет · LAN активна: да';
   if(cmd==='confirm'){data.protection=data.protection.replace('pending guard.123abc 180','idle - 0')+'\nДоступ подтверждён.';return 'OK\nBATCHPKG_STATUS=0\n';}

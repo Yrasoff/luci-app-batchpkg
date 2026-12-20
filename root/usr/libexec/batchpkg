@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=0.99.2
+version=0.99.3
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -333,26 +333,51 @@ managed() {
  [ -f "$1.sha256" ] && [ ! -L "$1.sha256" ] && [ -f "$1.json" ] && [ ! -L "$1.json" ]
 }
 pinned() { [ -e "$1.pin" ] || [ -L "$1.pin" ]; }
+# OpenWrt BusyBox builds may omit stat, ls -i or date -r.
+archive_meta() (
+ if command -v stat >/dev/null 2>&1 && fields=$(stat -c '%s %i %Y' "$1" 2>/dev/null); then
+   printf '%s\n' "$fields"
+   exit 0
+ fi
+ stamp=$(date -r "$1" +%s 2>/dev/null) || stamp=0
+ # Long numeric listing gives inode and bytes without reading archive contents.
+ fields=$(ls -lni "$1" 2>/dev/null | awk '$1~/^[0-9]+$/ && $6~/^[0-9]+$/ {print $6,$1}')
+ if [ -n "$fields" ] && [ "$stamp" != 0 ]; then
+   echo "$fields $stamp"
+ else
+   # Retain change detection even on reduced BusyBox configurations.
+   bytes=$(wc -c < "$1") && digest=$(sha256sum "$1") || exit 1
+   bytes=${bytes##* }
+   case "$bytes" in ''|*[!0-9]*) exit 1;; esac
+   printf '%s %s %s\n' "$bytes" "${digest%% *}" "$stamp"
+ fi
+)
 inventory() {
  keep_count
  latest=
  if last_file; then latest=$file; fi
- rows=$(
+ raw=$(
    for f in config*.tar.gz; do
      valid_archive "$f" || continue
      if managed "$f"; then kind=managed; else kind=legacy; fi
      pin=0; pinned "$f" && pin=1
      fresh=0; [ "$f" = "$latest" ] && fresh=1
-     meta=$(stat -c '%s %i %Y' "$f") || continue
+     meta=$(archive_meta "$f") || exit 1
      echo "$f $kind $pin $fresh $meta"
-   done | sort -r | awk -v limit="$keep" '
+   done
+ ) || return 1
+ rows=$(
+   printf '%s\n' "$raw" | sort -r | awk -v limit="$keep" '
+   NF==0 {next}
+   NF!=7 {bad=1; next}
    { line[NR]=$0; eligible[NR]=($2=="managed" && !$3)
      if ($4 && eligible[NR]) n=1; current[NR]=$4 }
-   END { for(i=1;i<=NR;i++) {
+   END { if (bad) exit 1; for(i=1;i<=NR;i++) {
+     if (!(i in line)) continue
      excess=limit && eligible[i] && !current[i] && ++n>limit
      print line[i],excess+0
    }}'
- )
+ ) || return 1
  revision=$(printf '%s\n' "$target" "$folder" "$keep" "$latest" "$rows" | sha256sum) || return 1
  revision=${revision%% *}
 }
@@ -794,7 +819,7 @@ case "$1" in
  stats)
    bytes=0
    bytes=$( (enter_store && last_file && wc -c < "$file") 2>/dev/null ) || bytes=0
-   stamp=$( (enter_store && last_file && (stat -c %Y "$file" || date -r "$file" +%s)) 2>/dev/null ) || stamp=0
+   stamp=$( (enter_store && last_file && (command -v stat >/dev/null && stat -c %Y "$file" || date -r "$file" +%s)) 2>/dev/null ) || stamp=0
    checked=$(cat "$state/refreshed" 2>/dev/null) || checked=0
    echo "$(free_kb /) $(free_kb /tmp) $(uname -r) $reserve $channel $bytes $stamp $checked"
    exit 0 ;;

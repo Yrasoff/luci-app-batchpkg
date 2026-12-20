@@ -4,14 +4,14 @@
 
 [![OpenWrt](https://github.com/Yrasoff/luci-app-batchpkg/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Yrasoff/luci-app-batchpkg/actions/workflows/release.yml)
 [![Stable 0.9.1](https://img.shields.io/badge/Stable-0.9.1-22865b)](channels/stable.txt)
-[![Development 1.0.0-rc.2](https://img.shields.io/badge/Development-1.0.0--rc.2-d18b16)](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.0.0-rc.2)
+[![Development 1.0.0-rc.3](https://img.shields.io/badge/Development-1.0.0--rc.3-d18b16)](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.0.0-rc.3)
 [![MIT](https://img.shields.io/badge/license-MIT-357ac3)](LICENSE)
 
 Select packages, review the combined APK plan and apply changes in one operation. **System → Batch packages** runs alongside the standard LuCI package manager on OpenWrt 25.12 with APK. Systems using opkg are unsupported.
 
 <p>
-  <img alt="LuCI desktop" width="72%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0-rc.2/desktop-en.png">
-  <img alt="LuCI mobile" width="20%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0-rc.2/mobile-en.png">
+  <img alt="LuCI desktop" width="72%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0-rc.3/desktop-en.png">
+  <img alt="LuCI mobile" width="20%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0-rc.3/mobile-en.png">
 </p>
 
 The previews show the release candidate with sample data. Your LuCI theme determines the final appearance.
@@ -28,16 +28,16 @@ Stable has a Russian interface. For English, follow the Development steps below.
 
 The command checks the download before execution and removes the temporary file. The checksum comes from the same repository and does not authenticate the publisher. Alternatively download the [raw installer](batchpkg-0.9.1.sh), verify its hash independently, copy it to /tmp with SCP and run `sh /tmp/batchpkg-0.9.1.sh`. Sign back in after rpcd restarts. To uninstall, run the matching installer with the argument `remove`.
 
-## Test 1.0.0-rc.2
+## Test 1.0.0-rc.3
 
-On a script installation open **Система → Пакеты группой → Настройки**, choose **Development** under **Канал приложения**, click **Сохранить**, then **Проверить обновления → Обновить приложение**. Confirm **0.99.2**, the numeric version understood by older clients. Sign back in. The heading should show 1.0.0-rc.2. Select English in LuCI. Raw helper output, history and Telegram messages may remain in Russian. Switching channels does not downgrade the app.
+On a script installation open **Система → Пакеты группой → Настройки**, choose **Development** under **Канал приложения**, click **Сохранить**, then **Проверить обновления → Обновить приложение**. Confirm **0.99.3**, the numeric version understood by older clients. Sign back in. The heading should show 1.0.0-rc.3. Select English in LuCI. Raw helper output, history and Telegram messages may remain in Russian. Switching channels does not downgrade the app.
 
 ### Install the APK on a clean system
 
-Use either the script or APK throughout. Install LuCI and flock from trusted feeds first. Download the APK and SHA256SUMS from the [release](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.0.0-rc.2). Copy the APK to /tmp and compare its sha256sum with a trusted digest. Prefer installation with a trusted signing key. If the build key is unavailable, only after independent verification, the following command allows untrusted packages for this transaction.
+Use either the script or APK throughout. Install LuCI and flock from trusted feeds first. Download the APK and SHA256SUMS from the [release](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.0.0-rc.3). Copy the APK to /tmp and compare its sha256sum with a trusted digest. Prefer installation with a trusted signing key. If the build key is unavailable, only after independent verification, the following command allows untrusted packages for this transaction.
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-batchpkg-0.99.2-r1.apk
+apk add --allow-untrusted /tmp/luci-app-batchpkg-0.99.3-r1.apk
 ```
 
 Use APK for future updates. Before `apk del luci-app-batchpkg`, disable scheduled scans and backups and clear any bot credentials.
@@ -53,7 +53,7 @@ Use APK for future updates. Before `apk del luci-app-batchpkg`, disable schedule
 
 Select a writable trusted mount under /mnt, /media or /tmp/mnt. The app creates a private directory. Switching storage leaves existing files in place. If the selected disk disappears, package changes stop. Default temporary backups disappear on reboot. Download and verify a separate copy. Configure retention and scheduling in Backups. Scheduled checks report available updates without applying them. Telegram is optional.
 
-### Archive management in rc.2
+### Archive management in rc.3
 
 Under **Backups**, check several archives or review the filenames before deleting them. Sizes count tar.gz files. Deletion also removes JSON and SHA-256 companions. Legacy archives without a checksum can only be checked for readability. Incomplete sets fail verification.
 
@@ -63,7 +63,7 @@ Only regular sets count towards the drive limit. Ten regular and four legacy arc
 
 ```sh
 python3 tools/build.py
-sh -n batchpkg-0.99.2.sh
+sh -n batchpkg-0.99.3.sh
 python3 tests/audit.py
 sh tests/backend.sh
 sh tests/install.sh

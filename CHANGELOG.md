@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.3 · Development
+
+- Исправлено отображение архивов и применение лимита на OpenWrt без stat. Установка дополнительных пакетов не требуется.
+- При ошибке чтения метаданных очистка прекращается. Проверка изменений перед удалением работает и без date -r.
+- Версия установщика и APK — 0.99.3. Stable остаётся на 0.9.1.
+
+Restore archive listing and retention without stat. Skip cleanup if archive metadata cannot be read. No additional packages required.
+
 ## 1.0.0-rc.2 · Development
 
 - Список архивов с размерами, счётчиками и мобильными карточками. Доступны проверка и удаление нескольких копий с подтверждением удаления.

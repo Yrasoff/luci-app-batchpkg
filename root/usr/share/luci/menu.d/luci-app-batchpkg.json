@@ -2,7 +2,7 @@
  "admin/system/batchpkg": {
   "title": "Batch packages",
   "order": 12,
-  "action": {"type":"view","path":"batchpkg_v0_99_2"},
+  "action": {"type":"view","path":"batchpkg_v0_99_3"},
   "depends": {"acl":["luci-app-batchpkg"],"fs":{"/usr/bin/apk":"executable"}}
  }
 }

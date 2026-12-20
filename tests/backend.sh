@@ -267,6 +267,14 @@ sed -i -e 's@\$5 ~ /.* \&\& \$6 ~@\$6 ~@' -e "s/+0\[\[:space:\]\]/+$(id -u)[[:sp
 key=$("$d/helper" storage | awk 'NR==2{print $1}')
 test "${#key}" = 64
 check 0 destination "$key"
+"$d/helper" policy | awk 'END{exit NR!=1}'
+# Exercise the entire external drive suite without stat in the helper PATH.
+mkdir "$d/minimal"
+for util in awk cat chmod cmp cp cut date dirname flock grep gunzip gzip head id ls mkdir mktemp mv readlink rm rmdir sed sha256sum sort tail tar tr uname wc xargs; do
+ ln -s "$(command -v "$util")" "$d/minimal/$util"
+done
+cp "$d/helper" "$d/full-helper"
+printf '#!/bin/sh\nPATH="$d:$d/minimal" exec "$d/full-helper" "$@"\n' > "$d/helper"
 check 0 snapshot
 check 0 snapshot
 test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 2
@@ -276,6 +284,15 @@ check 0 apply upgrade app
 test "$(find "$d/Disk One" -name '*.tar.gz' | wc -l)" = 3
 dir=$(find "$d/Disk One" -name 'batchpkg-*' -type d)
 current=$(cat "$dir/.latest")
+"$d/helper" policy | awk -v f="$current" -v n="$(wc -c < "$dir/$current")" 'NR>1 && NF==8 && $1==f && $5==n {ok=1} END{exit !ok}'
+printf '#!/bin/sh\nexit 1\n' > "$d/date"
+chmod +x "$d/date"
+"$d/helper" policy | awk 'NR>1 && NF==8 && $5>0 && length($6)==64 {n++} END{exit n!=3}'
+printf '#!/bin/sh\nexit 1\n' > "$d/wc"
+chmod +x "$d/wc"
+if "$d/helper" policy; then exit 1; fi
+rm "$d/date" "$d/wc"
+echo 'Archive inventory without stat or date -r OK'
 check 0 verify "$current"
 check 0 manifest "$current"
 echo "$out" | grep -q '^---FILES---'
