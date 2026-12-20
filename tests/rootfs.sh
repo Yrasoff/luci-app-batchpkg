@@ -26,7 +26,7 @@ bash tests/feed.sh "$tmp/feed"
 sudo cp -r "$tmp/feed" "$root/tmp/"
 sudo chroot "$root" /bin/sh -ec '
  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
- echo "src bp file:///tmp/feed" >/etc/opkg/distfeeds.conf
+ echo "src/gz bp file:///tmp/feed" >/etc/opkg/distfeeds.conf
  echo > /etc/opkg/customfeeds.conf
  cat /etc/opkg.conf
  gzip -c /tmp/feed/list1 >/var/opkg-lists/bp
