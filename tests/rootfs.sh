@@ -24,17 +24,23 @@ sudo chroot "$root" /bin/sh -ec '
 '
 bash tests/feed.sh "$tmp/feed"
 sudo cp -r "$tmp/feed" "$root/tmp/"
+head -c 8192 /dev/urandom | sudo tee "$root/dev/urandom" >/dev/null
 sudo chroot "$root" /bin/sh -ec '
  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
  echo "src/gz bp file:///tmp/feed" >/etc/opkg/distfeeds.conf
  echo > /etc/opkg/customfeeds.conf
  cat /etc/opkg.conf
+ usign -G -p /tmp/pub -s /tmp/sec -c fixture
+ cp /tmp/pub /etc/opkg/keys/$(usign -F -p /tmp/pub)
+ usign -S -m /tmp/feed/list1 -s /tmp/sec -x /var/opkg-lists/bp.sig
  gzip -c /tmp/feed/list1 >/var/opkg-lists/bp
  opkg list | grep bp-
  opkg info bp-a
  opkg --noaction install bp-a bp-b
  opkg install bp-a bp-b
- cat /tmp/feed/list1 /tmp/feed/list2 | gzip >/var/opkg-lists/bp
+ cat /tmp/feed/list1 /tmp/feed/list2 >/tmp/joined
+ usign -S -m /tmp/joined -s /tmp/sec -x /var/opkg-lists/bp.sig
+ gzip -c /tmp/joined >/var/opkg-lists/bp
  opkg list-upgradable
  opkg info bp-a
  opkg --noaction upgrade bp-a bp-b
