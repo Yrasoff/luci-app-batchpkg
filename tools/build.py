@@ -54,8 +54,9 @@ for name in files: script+=f' rm -f {name}\n'
 script+="""
  ;;
 install)
+ for util in flock sysupgrade tar gunzip sha256sum; do command -v "$util" >/dev/null || { echo "Не найден $util"; exit 1; }; done
  if [ "$manager" = apk ]; then
- for util in flock jsonfilter sysupgrade tar gunzip sha256sum; do command -v "$util" >/dev/null || { echo "Не найден $util"; exit 1; }; done
+ command -v jsonfilter >/dev/null || exit 1
  [ -x /usr/bin/apk ] || exit 1
  apk query --fields name,version --format json --upgradable --available '*' >/dev/null
  fi

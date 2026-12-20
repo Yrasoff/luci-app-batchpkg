@@ -68,7 +68,8 @@ with sync_playwright() as pw:
             page.wait_for_selector('table' if name=='desktop' else '.bp53-item',timeout=8000)
             assert 'OPKG' in page.locator('body').inner_text()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            assert page.locator('input[type=checkbox]').count()==0
+            assert page.locator('input[type=checkbox]:disabled').count()>0
+            assert page.locator('input[type=checkbox]:enabled').count()>0
             page.screenshot(path=f'dist/opkg-{name}-{lang}.png')
             page.close()
     chrome.close()

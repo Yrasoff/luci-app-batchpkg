@@ -149,8 +149,8 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + tr(' (код ',' (code ') + status[1] + ')' : data || tr('Нет ответа','No response'));
  return data.slice(0,status.index);
 }
-const VERSION='1.0.101';
-const RELEASE='1.1.0-beta.1';
+const VERSION='1.0.102';
+const RELEASE='1.1.0-beta.2';
 const groups=[tr('Обычные','Regular'),tr('Интерфейс','Interface'),tr('Сеть','Network'),tr('Критические','Critical')];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=[tr('Обзор','Overview'),tr('Обновления','Updates'),tr('Установленные','Installed'),tr('Доступные','Available'),tr('Исключения','Exclusions'),tr('Резервные копии','Backups'),tr('История','History'),tr('Настройки','Settings'),tr('О приложении','About')];
@@ -240,7 +240,7 @@ return view.extend({
   };
   function show(text,log='',error=false) {
    notice.replaceChildren(E('p',{style:error?'color:#d75158;white-space:pre-wrap':'white-space:pre-wrap'},[txt(statusText(text))]));
-   if(log) notice.append(details(tr('Подробности APK','APK details'),log));
+   if(log) notice.append(details(opkg?tr('Подробности OPKG','OPKG details'):tr('Подробности APK','APK details'),log));
   }
   async function task(message,fn,progress=false) {
    if(busy) return;
@@ -275,7 +275,7 @@ return view.extend({
    held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
    const [backend,os,cpu,device]=info.split('\n')[0].split('\t');
    opkg=backend.endsWith(' opkg');release=os;arch=cpu;model=device;
-   readonly=opkg||!L.hasViewPermission();
+   readonly=!L.hasViewPermission();
    if(opkg)return;
    if(!guardStarted){guardStarted=true;checkGuard(true);}
    const lines=(await read('storage')).trimEnd().split('\n');
@@ -316,7 +316,7 @@ return view.extend({
   }
   function fingerprint(add,n){
    const p=(add?catalog:updates)?.get(n);
-   if(!p||held.has(n)||n==='kernel'||installed.has(n)===add) return null;
+   if(!p||(opkg&&opkgLocked(n))||held.has(n)||n==='kernel'||installed.has(n)===add) return null;
    return JSON.stringify([installed.get(n)?.version||'',[...p.versions].sort()]);
   }
   function removeSelection(add,names){
@@ -576,10 +576,48 @@ return view.extend({
    }
    if(root.isConnected!==false&&generation===guardGeneration)pollGuard=setTimeout(()=>checkGuard(true),1500);
   }
+  function opkgLocked(n){
+   return held.has(n)||group(n)===3||/^(kernel|kmod|opkg|libopkg|ucode|libucode|ubus|libblobmsg|libjson|libnl|libpthread|libwolfssl|libcrypto|libssl|liblua|lua|libc-|musl|flock$|usign$|ca-bundle$|ca-certificates$|uclient|libuclient|libiwinfo|iw$|iw-|wifi-|wireless-|wpa-|ppp|nft|iptables|ip-|fwtool$|jshn$|mtd$|block-mount$|mount-|sysupgrade|luci-lib-|luci-mod-|luci-proto-|luci-app-(firewall|package-manager|batchpkg)$|luci$|luci-base$|rpcd|uhttpd|dropbear|openssh-server|netifd$|dnsmasq|odhcp|firewall|wpad|hostapd|uci$|fstools$|logd$|jsonfilter$|cgi-io$)/.test(n);
+  }
+  function opkgPreview(args,names,hidden,verb){
+   if(names.length>50){show(tr('Выберите до 50 пакетов.','Select up to 50 packages.'),'',true);return;}
+   task(tr('OPKG · Проверка зависимостей','OPKG · Checking dependencies'),async()=>{
+    const lines=(await execute(['preview',...args])).trim().split('\n');
+    const header=/^OPKG ([0-9a-f]{64}) (\d+) (\d+) (\d+)$/.exec(lines.shift());
+    const rows=lines.map(line=>line.split(' ')),chosen=new Set(names);
+    if(!header||rows.some(r=>r.length!==3||opkgLocked(r[0]))||names.some(n=>!rows.some(r=>r[0]===n)))
+     throw Error(tr('План неполный или содержит защищённый пакет.','Incomplete plan or protected package.'));
+    const [,token,downloadKiB,budget,free]=header;
+    return ()=>ui.showModal(tr('План OPKG · ','OPKG plan · ')+rows.length,[
+     cards([[tr('Выбрано','Selected'),names.length],[tr('Зависимости','Dependencies'),rows.length-names.length],
+      [tr('Загрузка за проход ≈','Download per pass ≈'),size(+downloadKiB*1024)],
+      [tr('Оценка места ≈','Estimated space ≈'),size(+budget*1024)],[tr('Свободно','Free'),size(+free*1024)]]),
+     E('strong',{},[txt(hidden?tr('Скрыто фильтром · ','Hidden by filter · ')+hidden:'')]),
+     table([tr('Пакет','Package'),tr('Было','Before'),tr('Будет','After'),tr('Категория','Category')],
+      rows.map(([n,a,b])=>[n+(chosen.has(n)?'':tr(' · зависимость',' · dependency')),a,b,badge(n)])),
+     E('p',{},[txt(tr('OPKG повторит проверку и может скачать пакеты несколько раз. Перед применением будет сохранена одна временная копия настроек в /tmp. Возможны частичные изменения и потеря связи. Автоотката нет.','OPKG will recheck the plan and may download packages multiple times. One temporary configuration backup will be kept in /tmp. Partial changes and lost access are possible. No automatic rollback.'))]),
+     E('strong',{},[txt(args[0]==='fix'?tr('Переустановка сначала удалит пакет.','Reinstallation removes the package first.'):'')]),
+     bar(button(tr('Отмена','Cancel'),()=>ui.hideModal()),action(verb,()=>{
+      ui.hideModal();
+      task(tr('Применение OPKG','Applying OPKG plan'),async()=>{
+       try {
+        last=await execute(['apply',token,...args]);
+        removeSelection(args[0]==='add',names);
+        show(tr('OPKG завершил операцию. Изменено пакетов · ','OPKG finished. Packages changed · ')+rows.length,last);
+       } finally {
+        tab=['fix','del'].includes(args[0])?2:1;
+        await reload();draw();
+       }
+      },true);
+     },true))
+    ]);
+   },true);
+  }
   function preview(add,names,hidden=0,op=add?'add':'upgrade'){
    if(!names.length||readonly) return;
    const args=[op,...names];
    const verb={add:tr('Установить','Install'),upgrade:tr('Обновить','Upgrade'),del:tr('Удалить','Remove'),fix:tr('Переустановить','Reinstall')}[op];
+   if(opkg)return opkgPreview(args,names,hidden,verb);
    task(tr('Проверка зависимостей','Checking dependencies'),async()=>{
     const raw=await execute(['preview',...args]);
     const plan=parsePlan(raw), chosen=new Set(names);
@@ -672,7 +710,7 @@ return view.extend({
     }
     const controls=bar(button(tr('Закрыть','Close'),()=>ui.hideModal()));
     if(pkg&&!readonly&&!held.has(n)){
-     if(local.protected!==false) field(tr('Действия','Actions'),tr('Удаление и переустановка защищённого пакета заблокированы.','This protected package cannot be removed or reinstalled.'));
+     if(opkg?opkgLocked(n):local.protected!==false) field(tr('Действия','Actions'),tr('Удаление и переустановка защищённого пакета заблокированы.','This protected package cannot be removed or reinstalled.'));
      else {
       const start=op=>{ui.hideModal();preview(false,[n],0,op);};
       if(repos.some(p=>p.version===pkg.version)) controls.append(action(tr('План переустановки','Preview reinstall'),()=>start('fix')));
@@ -774,7 +812,7 @@ return view.extend({
   }
   let reflow=null;
   function packages(category){
-   const add=tab===3, list=opkg||tab===2||tab===4;
+   const add=tab===3, list=tab===2||tab===4;
    const source=tab===1?updates:add?catalog:installed;
    const all=(tab===4?[...held]:[...source.keys()]).filter(n=>!add||!installed.has(n));
    const saved=list?[]:readSelection(add);
@@ -817,7 +855,7 @@ return view.extend({
     if(only){search.value='';filter.value='-1';category=-1;}
     find();
    });
-   const eligible=n=>!held.has(n)&&group(n)<3&&n!=='kernel';
+   const eligible=n=>(!opkg||!opkgLocked(n))&&!held.has(n)&&group(n)<3&&n!=='kernel';
    const allowed=all.filter(eligible);
    const every=action(tr('Обновить все (','Upgrade all (')+allowed.length+')',()=>preview(false,allowed));
    const bytes=n=>source.get(n)?.[list?'installed-size':'file-size'];
@@ -906,9 +944,10 @@ return view.extend({
      more.setAttribute('aria-label',tr('Подробнее · ','Details · ')+n);
      const cells=[compact.matches?title:E('div',{style:'display:flex;align-items:center;gap:.6em;flex-wrap:wrap'},[title,more]),badge(n),installed.get(n)?.version||'—',[...(available(n)?.versions||[])].join(', ')||'—',size(bytes(n))];
      const row=columns.map(i=>cells[i]);
+     if(opkg&&opkgLocked(n)) title.append(txt(tr(' · защищён',' · protected')));
      if(!list){
       const cb=E('input',{type:'checkbox','aria-label':n});
-      cb.disabled=readonly||held.has(n)||n==='kernel';
+      cb.disabled=readonly||(opkg&&opkgLocked(n))||held.has(n)||n==='kernel';
       cb.checked=selected.has(n);
       cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);save();if(only) find();else count();};
       row.unshift(cb);
@@ -924,7 +963,7 @@ return view.extend({
    filter.setAttribute('aria-label',tr('Категория','Category'));
    per.setAttribute('aria-label',tr('Строк на странице','Rows per page'));
    const help=tr('Список имён через пробел, запятую или новую строку. =имя для точного поиска, двойные кавычки для фразы.','Separate names by spaces, commas or newlines. Use =name for an exact match and double quotes for a phrase.');
-   const guidance=(add?tr('Для общего выбора в каталоге задайте фильтр. ','Filter the catalog before bulk selection. '):'')+tr('Галочка действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.','The checkbox covers all filtered pages. Select critical packages manually. Exclusions and the kernel are skipped. Selection is saved in this browser.')+(add?'':tr(' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.',' Upgrade all includes network and interface packages except exclusions.'));
+   const guidance=opkg?tr('До 50 пакетов за операцию. Защищённые пакеты пропускаются. Проверка может скачивать пакеты.','Up to 50 packages per operation. Protected packages are skipped. Preview may download packages.'):(add?tr('Для общего выбора в каталоге задайте фильтр. ','Filter the catalog before bulk selection. '):'')+tr('Галочка действует на все страницы фильтра. Критические пакеты выбираются вручную. Исключения и ядро пропускаются. Отметки сохраняются в этом браузере.','The checkbox covers all filtered pages. Select critical packages manually. Exclusions and the kernel are skipped. Selection is saved in this browser.')+(add?'':tr(' «Обновить все» включает сетевые пакеты и интерфейс, кроме исключённых.',' Upgrade all includes network and interface packages except exclusions.'));
    panel.append(filters);
    if(stale) panel.append(E('p',{},[txt(tr('Сняты отметки для пакетов с изменившейся версией или доступностью: ','Deselected due to version or availability changes: ')+stale)]));
    if(tab===1) offer();
@@ -942,12 +981,12 @@ return view.extend({
      const ordinary=action(tr('Выбрать обычные','Select regular'),()=>{selected.clear();choose(filtered.filter(n=>group(n)===0),true);});
      if(compact.matches){
       const controls=E('div',{class:'bp53-controls'},[selectedOnly,clear]);
-      if(!add) controls.append(ordinary,every);
+      if(!add) controls.append(ordinary,...(opkg?[]:[every]));
       controls.append(E('div',{class:'bp53-wide bp53-bar'},[review]));
       actions.append(controls);
      }else{
       const choices=bar(selectedOnly,clear,review);
-      if(!add) choices.append(ordinary,every);
+      if(!add) choices.append(ordinary,...(opkg?[]:[every]));
       actions.append(choices,E('p',{},[txt(guidance)]));
      }
     }
@@ -1018,7 +1057,7 @@ return view.extend({
    const repo='https://github.com/Yrasoff/luci-app-batchpkg';
    const link=(name,path)=>E('a',{href:repo+path,target:'_blank',rel:'noopener noreferrer'},[txt(name)]);
    panel.append(E('h3',{},[txt('luci-app-batchpkg · '+RELEASE)]),
-    E('p',{},[txt(opkg?tr('Просмотр пакетов OPKG в OpenWrt 24.10.','Browse OPKG packages on OpenWrt 24.10.'):tr('Групповая установка и обновление пакетов в OpenWrt с APK.','Batch installation and updates for OpenWrt with APK.'))]),
+    E('p',{},[txt(opkg?tr('Управление пакетами OPKG в OpenWrt 24.10.','Manage OPKG packages on OpenWrt 24.10.'):tr('Групповая установка и обновление пакетов в OpenWrt с APK.','Batch installation and updates for OpenWrt with APK.'))]),
     cards([[tr('Автор','Author'),'Yrasoff'],[tr('Версия пакета','Package version'),VERSION],[tr('Канал','Channel'),stats[4]],[tr('Лицензия','License'),'MIT']]),
     bar(link('GitHub',''),link(tr('Документация','Documentation'),ru?'/blob/main/README.md':'/blob/main/README.en.md'),
      link(tr('История изменений','Changelog'),'/blob/main/CHANGELOG.md'),link(tr('Выпуски','Releases'),'/releases'),
@@ -1096,8 +1135,10 @@ return view.extend({
    header.replaceChildren(cards([[tr('Обновления','Updates'),updates.size,()=>open(1)],
     [tr('Установлено','Installed'),installed.size,()=>open(2)],['Linux',stats[2]],
     [tr('Свободно на /','Free on /'),size(stats[0]*1024)]]),
-    bar(button(tr('Перечитать','Reload'),()=>refresh(false)),
-     txt(tr('OPKG · Только просмотр. Для обновления индексов используйте штатный менеджер LuCI.','OPKG · Read only. Refresh indexes in the built-in LuCI package manager.'))));
+    bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),
+     button(tr('Перечитать','Reload'),()=>refresh(false)),
+     action(tr('Скачать копию настроек','Download configuration backup'),()=>task(tr('Скачивание','Downloading'),()=>download()),false,!+stats[5])),
+    E('small',{},[txt(tr('OPKG · До 50 пакетов. Защищённые пакеты заблокированы. Копия настроек перезаписывается перед операцией и хранится до перезагрузки.','OPKG · Up to 50 packages. Protected packages are blocked. The backup is replaced before each operation and lost on reboot.'))]));
    navigation();reflow=null;panel.replaceChildren();
    if(tab===0){
     const counts=groups.map(()=>0);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0-beta.2 · OPKG
+
+OpenWrt 24.10 — обновление индексов, групповая установка и обновление до 50 пакетов, удаление и переустановка по одному. Перед подтверждением показываются зависимости и примерная потребность в месте. Защищённые пакеты блокируются. Перед изменением сохраняется одна временная копия настроек. Возможны частичные изменения. Автоматического отката нет.
+
+OpenWrt 24.10 supports index refresh, batch installs and upgrades, single-package removal and exact-version reinstall. Review the dependency plan and keep an independent backup. Changes may be partial. No automatic rollback.
+
+[Инструкция](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.1.0-beta.2/README.md) · [English](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.1.0-beta.2/README.en.md)
+
 ## 1.1.0-beta.1 · OPKG preview
 
 OpenWrt 24.10 с OPKG — просмотр установленных пакетов, доступных обновлений, каталога и сведений о пакетах. Изменение пакетов отключено. Для 24.10 выберите IPK или универсальный установщик. Для 25.12 доступен APK. Номер пакета 1.0.101. Стабильная версия остаётся 1.0.0.
