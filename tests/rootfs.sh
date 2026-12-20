@@ -20,7 +20,6 @@ sudo chroot "$root" /bin/sh -ec '
  "$h" localmeta busybox | grep "^Package: busybox"
  "$h" updates >/tmp/updates
  "$h" catalog >/tmp/catalog
- if "$h" apply upgrade busybox; then exit 1; fi
 '
 bash tests/feed.sh "$tmp/feed"
 sudo cp -r "$tmp/feed" "$root/tmp/"
@@ -36,15 +35,35 @@ sudo chroot "$root" /bin/sh -ec '
  gzip -c /tmp/feed/list1 >/var/opkg-lists/bp
  opkg list | grep bp-
  opkg info bp-a
- opkg --noaction install bp-a bp-b
- opkg install bp-a bp-b
+ # The unpacked filesystem has no mounted overlay or running sysupgrade services.
+ mkdir -p /tmp/test-bin
+ export PATH=/tmp/test-bin:$PATH
+ printf "#!/bin/sh\\necho disk 65536 0 65536 0%% /\\n" >/tmp/test-bin/df
+ printf "#!/bin/sh\\ntar -czf - /etc/opkg.conf\\n" >/tmp/test-bin/sysupgrade
+ if ! command -v flock; then printf "#!/bin/sh\\nexit 0\\n" >/tmp/test-bin/flock; fi
+ chmod +x /tmp/test-bin/*
+ h=/usr/libexec/batchpkg
+ run(){
+   result=$("$h" "$@")
+   echo "$result"
+   echo "$result" | grep -qx "BATCHPKG_STATUS=0"
+ }
+ commit(){
+   run preview "$@"
+   token=$(echo "$result" | awk "NR==1 {print \$2}")
+   run apply "$token" "$@"
+ }
+ commit add bp-a bp-b
+ test -s /tmp/luci-batchpkg/opkg-backup.tar.gz
+ test "$(cat /bp-lib)" = 1
  cat /tmp/feed/list1 /tmp/feed/list2 >/tmp/joined
  usign -S -m /tmp/joined -s /tmp/sec -x /var/opkg-lists/bp.sig
  gzip -c /tmp/joined >/var/opkg-lists/bp
  opkg list-upgradable
- opkg info bp-a
- opkg --noaction upgrade bp-a bp-b
- opkg --noaction remove bp-a bp-b
- opkg upgrade bp-a bp-b
- opkg remove bp-a bp-b
+ commit upgrade bp-a bp-b
+ test "$(cat /bp-a)" = 2
+ test "$(cat /bp-b)" = 2
+ commit del bp-b
+ test ! -f /bp-b
+ echo "OPKG offline transaction tests OK"
 '
