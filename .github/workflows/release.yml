@@ -22,6 +22,7 @@ jobs:
           node tests/ui.cjs
           python3 tests/audit.py
           sh tests/install.sh
+          sh tests/opkg.sh
           sh tests/wget.sh
           sh tests/backend.sh
           python3 tests/upgrade.py
@@ -35,12 +36,33 @@ jobs:
       - name: Collect installer and checksums
         run: |
           version=$(sed -n 's/^PKG_VERSION:=//p' Makefile)
-          cp "batchpkg-$version.sh" dist/
+          file="batchpkg-$version.sh"
+          if [[ -f "$file" ]]; then cp "$file" dist/; else cp "versions/$file" dist/; fi
           (cd dist && sha256sum *.apk *.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: batchpkg
           path: dist/
+          if-no-files-found: error
+  ipk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: SDK prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential gawk gettext libncurses-dev libssl-dev python3-setuptools rsync swig unzip zstd
+      - name: Smoke test on OpenWrt 24.10.4 rootfs
+        run: bash tests/rootfs.sh
+      - name: Compile IPK for OpenWrt 24.10.4
+        run: bash tools/sdk.sh ipk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opkg
+          path: dist/*.ipk
           if-no-files-found: error
   screenshots:
     runs-on: ubuntu-24.04
@@ -59,7 +81,7 @@ jobs:
           path: dist/*.png
           if-no-files-found: error
   publish:
-    needs: [build, screenshots]
+    needs: [build, ipk, screenshots]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
@@ -80,8 +102,10 @@ jobs:
           tag=v$release
           flags=()
           notes=(--generate-notes)
-          if [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+          if [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(beta|rc)\.[0-9]+$ ]]; then
             flags+=(--prerelease)
+            awk -v v="$release" '/^## / {if (found) exit; found=($2==v); next} found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+            if [[ -s "$RUNNER_TEMP/notes.md" ]]; then notes=(--notes-file "$RUNNER_TEMP/notes.md"); fi
           elif [[ "$GITHUB_REF" == refs/heads/main && "$(git log -1 --format=%s)" == "Release $tag" ]]; then
             [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
             cmp channels/stable.txt channels/development.txt
@@ -99,6 +123,6 @@ jobs:
           fi
           [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$tag" ]]
           if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
-          (cd dist && sha256sum -c SHA256SUMS && sha256sum *.png >> SHA256SUMS)
+          (cd dist && sha256sum -c SHA256SUMS && sha256sum *.ipk *.png >> SHA256SUMS)
           gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" \
             --title "luci-app-batchpkg $release" "${notes[@]}"

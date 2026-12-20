@@ -29,10 +29,20 @@ script="""#!/bin/sh
 set -eu
 [ "$(id -u)" = 0 ] && [ -f /etc/openwrt_release ] && [ -d /www/luci-static/resources ] || { echo 'Нужны OpenWrt, LuCI и права root'; exit 1; }
 [ ! -s /tmp/luci-batchpkg/pending ] || { echo 'Сначала подтвердите доступ / Confirm access first'; exit 1; }
-if apk info --installed luci-app-batchpkg >/dev/null 2>&1; then echo 'Используйте APK / Use APK instead'; exit 1; fi
+. /etc/openwrt_release
+case "${DISTRIB_RELEASE:-}" in
+ 24.10|24.10.*)
+  [ -x /bin/opkg ] || exit 1
+  if /bin/opkg status luci-app-batchpkg 2>/dev/null | grep -q '^Status: .* installed'; then echo 'Используйте OPKG / Use OPKG instead'; exit 1; fi
+  manager=opkg ;;
+ 25.12|25.12.*)
+  if apk info --installed luci-app-batchpkg >/dev/null 2>&1; then echo 'Используйте APK / Use APK instead'; exit 1; fi
+  manager=apk ;;
+ *) echo 'Нужна OpenWrt 24.10 или 25.12 / Unsupported release'; exit 1 ;;
+esac
 case "${1:-install}" in
 remove)
- if [ -x /usr/libexec/batchpkg ]; then
+ if [ -x /usr/libexec/batchpkg ] && [ "$manager" = apk ]; then
    for job in autoscan schedule; do
      /usr/libexec/batchpkg "$job" off 3 | grep -qx 'BATCHPKG_STATUS=0' || exit 1
    done
@@ -44,9 +54,11 @@ for name in files: script+=f' rm -f {name}\n'
 script+="""
  ;;
 install)
+ if [ "$manager" = apk ]; then
  for util in flock jsonfilter sysupgrade tar gunzip sha256sum; do command -v "$util" >/dev/null || { echo "Не найден $util"; exit 1; }; done
  [ -x /usr/bin/apk ] || exit 1
  apk query --fields name,version --format json --upgradable --available '*' >/dev/null
+ fi
 """
 script+=f" mkdir -p {Path(catalog).parent}\n "+(base/'tools/menu.sh').read_text().splitlines()[-1]+f" >{catalog}.new\n chmod 644 {catalog}.new\n mv -f {catalog}.new {catalog}\n"
 for name,p in files.items():
@@ -62,11 +74,14 @@ rm -f /tmp/luci-indexcache*
 /etc/init.d/rpcd restart
 echo 'Готово. Войдите в LuCI заново и обновите страницу.'
 """
-(base/f'batchpkg-{version}.sh').write_text(script, encoding='utf-8')
 from hashlib import sha256
 channels=base/'channels'
 channels.mkdir(exist_ok=True)
-installer=base/f'batchpkg-{version}.sh'
+preview='-' in release
+directory=base/'versions' if preview else base
+directory.mkdir(exist_ok=True)
+installer=directory/f'batchpkg-{version}.sh'
+installer.write_text(script, encoding='utf-8')
 installer.chmod(0o755)
 if secret:
  sig=str(installer)+'.sig'
@@ -74,7 +89,7 @@ if secret:
  subprocess.run(['usign','-V','-m',str(installer),'-p',str(pub),'-x',sig],check=True)
 elif Path(str(installer)+'.sig').exists():
  raise SystemExit('Stale signature for unsigned release')
-for name in (['development'] if '-rc.' in release else ['stable','development']):
+for name in ([] if preview else ['stable','development']):
  (channels/(name+'.txt')).write_text(version+' '+sha256(installer.read_bytes()).hexdigest()+'\n')
 
 # Keep the copy-and-paste command tied to this exact installer.

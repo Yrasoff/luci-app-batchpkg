@@ -17,7 +17,7 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px;bor
 th{background:#191d21}summary{cursor:pointer}p{color:#bcc4ce}
 @media(max-width:900px){body{padding:14px}h2{font-size:19px}select{min-width:0}}
 """
-host = r"""([src,version,lang])=>{
+host = r"""([src,version,lang,opkg])=>{
  document.documentElement.lang=lang;
  const E=(tag,attrs={},children=[])=>{
   const el=document.createElement(tag);
@@ -30,6 +30,11 @@ host = r"""([src,version,lang])=>{
  const data={info:'batchpkg='+version+' demo',stats:'26661000 1985400 6.12.112 4 development 4000 1797660000 1797665400',
  storage:'a'.repeat(64)+' yes batchpkg-abc123\n'+'a'.repeat(64)+' /mnt/backups',
  policy:'off 3 10 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 124567 9 10 0\nconfig-20261219-050000-abc123.tar.gz managed 1 0 123456 8 10 0\nconfig-20261218-050000-abc123.tar.gz legacy 0 0 122345 7 10 0',monitoring:'off 8 no no',protection:'idle - 0',installed,updates,versions:updates};
+ if(opkg)Object.assign(data,{
+ info:'batchpkg='+version+' opkg\t24.10.4\tmipsel_24kc\tXiaomi Mi Router 3G',
+ stats:'32256 123084 6.6.110 0 preview 0 0 0',
+ installed:installed.map(p=>p.name+' - '+p.version).join('\n'),
+ updates:updates.map((p,i)=>p.name+' - '+installed[i].version+' - '+p.version).join('\n')});
  const ui={showModal(){},hideModal(){}};
  const page=new Function('view','E','fs','ui','L',src)({extend:x=>x},E,{exec_direct:async(_,args)=>data[args[0]]},ui,{hasViewPermission:()=>true});
  document.body.append(page.render());
@@ -55,5 +60,15 @@ with sync_playwright() as pw:
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.locator('.bp-archives').scroll_into_view_if_needed()
             page.screenshot(path=f'dist/backups-{name}-{lang}.png')
+            page.close()
+            page=chrome.new_page(viewport={'width':width,'height':height})
+            page.set_content('<!doctype html><meta charset="utf-8"><body></body>')
+            page.add_style_tag(content=style)
+            page.evaluate(host,[view,version,lang,True])
+            page.wait_for_selector('table' if name=='desktop' else '.bp53-item',timeout=8000)
+            assert 'OPKG' in page.locator('body').inner_text()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert page.locator('input[type=checkbox]').count()==0
+            page.screenshot(path=f'dist/opkg-{name}-{lang}.png')
             page.close()
     chrome.close()

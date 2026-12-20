@@ -6,7 +6,7 @@
 [![Stable 1.0.0](https://img.shields.io/badge/Stable-1.0.0-22865b)](channels/stable.txt)
 [![MIT](https://img.shields.io/badge/license-MIT-357ac3)](LICENSE)
 
-Select packages, review the combined APK plan and apply changes in one operation. **System → Batch packages** runs alongside the standard LuCI package manager on OpenWrt 25.12 with APK. Systems using opkg are unsupported.
+Select packages, review the combined APK plan and apply changes in one operation. **System → Batch packages** runs alongside the standard LuCI package manager on OpenWrt 25.12 with APK. For OpenWrt 24.10 see the separate preview below.
 
 <p>
   <img alt="LuCI desktop" width="72%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0/desktop-en.png">
@@ -14,6 +14,18 @@ Select packages, review the combined APK plan and apply changes in one operation
 </p>
 
 The previews show the stable release with sample data. Your LuCI theme determines the final appearance.
+
+## OpenWrt 24.10 · OPKG · 1.1.0-beta.1
+
+**Read-only preview.** Browse device details, installed packages, upgrades and available packages with search, categories and package details. Reload uses existing indexes. Refresh them in the stock LuCI manager first. Package changes, backups, scheduling and self-update are unavailable in OPKG mode. OpenWrt 23.05 is unsupported.
+
+Choose the IPK from the [prerelease](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.1.0-beta.1) or run this command as root over SSH. It checks SHA-256 and restarts rpcd. Sign back in to LuCI.
+
+```sh
+( f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/v1.1.0-beta.1/versions/batchpkg-1.0.101.sh && echo "6539560cf11325c5e46ed23610e53e8c16248f125c5f619c9ac9e63be7f2768a  $f" | sha256sum -c - && sh "$f" )
+```
+
+Remove a script installation using the same verified [installer](versions/batchpkg-1.0.101.sh) with the `remove` argument. For IPK use `opkg remove luci-app-batchpkg`. APK features remain available on 25.12. Numeric package version 1.0.101. Stable and Development stay on 1.0.0. [Older installers](versions/). The rest of this guide covers **25.12 with APK**.
 
 ## Install Stable 1.0.0
 

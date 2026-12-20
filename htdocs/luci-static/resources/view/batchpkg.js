@@ -108,7 +108,37 @@ function button(label, fn, primary) {
 function bar(...nodes) {
  return E('div',{class:'bp53-bar',style:'display:flex;flex-wrap:wrap;gap:.6em;align-items:center;margin:1em 0'},nodes);
 }
-async function query(key) {
+// Parse OPKG locally in the browser to avoid building a second catalog in router RAM.
+function opkgList(raw,key){
+ const result=[];
+ for(const line of raw.split(/\r?\n/)){
+  const match=/^([A-Za-z0-9][A-Za-z0-9+._-]*) - (\S+)(?: - (.*))?$/.exec(line);
+  if(!match) continue;
+  const [,name,version,rest]=match;
+  if(key==='updates'){
+   if(rest&&/^\S+$/.test(rest)) result.push({name,version:rest,previous:version});
+  }else result.push({name,version,description:rest||''});
+ }
+ return result;
+}
+function opkgDetails(raw,name,local){
+ const packages=[];
+ for(const paragraph of raw.split(/\r?\n\s*\n/)){
+  const fields=Object.create(null);
+  let key='';
+  for(const line of paragraph.split(/\r?\n/)){
+   const pair=/^([\w-]+):\s*(.*)$/.exec(line);
+   if(pair){key=pair[1];fields[key]=pair[2];}
+   else if(key&&/^\s/.test(line)) fields[key]+=' '+line.trim();
+  }
+  if(fields.Package!==name||!fields.Version)continue;
+  if(!local&&/\binstalled$/.test(fields.Status||'')&&!fields.Filename)continue;
+  packages.push({name,version:fields.Version,description:fields.Description,depends:fields.Depends,
+   'installed-size':fields['Installed-Size'],'file-size':fields.Size,architecture:fields.Architecture});
+ }
+ return local?{protected:true,packages}:packages;
+}
+async function apkQuery(key) {
  const result = await fs.exec_direct(helper,[key],'json');
  if (!Array.isArray(result)) throw Error(tr('Нет данных от apk (','No data from apk (') + key + ')');
  return result;
@@ -119,8 +149,8 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + tr(' (код ',' (code ') + status[1] + ')' : data || tr('Нет ответа','No response'));
  return data.slice(0,status.index);
 }
-const VERSION='1.0.0';
-const RELEASE='1.0.0';
+const VERSION='1.0.101';
+const RELEASE='1.1.0-beta.1';
 const groups=[tr('Обычные','Regular'),tr('Интерфейс','Interface'),tr('Сеть','Network'),tr('Критические','Critical')];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=[tr('Обзор','Overview'),tr('Обновления','Updates'),tr('Установленные','Installed'),tr('Доступные','Available'),tr('Исключения','Exclusions'),tr('Резервные копии','Backups'),tr('История','History'),tr('Настройки','Settings'),tr('О приложении','About')];
@@ -195,7 +225,10 @@ function newer(v) {
 return view.extend({
  handleSave:null,handleSaveApply:null,handleReset:null,
  render:function(){
-  const readonly=!L.hasViewPermission();
+  let opkg=false,readonly=!L.hasViewPermission(),model='',arch='',release='',guardStarted=false;
+  async function query(key){
+   return opkg?opkgList(await read(key),key):apkQuery(key);
+  }
   const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
   const guardBar=E('div',{style:'scroll-margin-top:85px'});
   const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt(tr('Пакеты группой · ','Batch packages · ')+RELEASE)]),guardBar,header,nav,notice,panel]);
@@ -237,13 +270,18 @@ return view.extend({
    const data=(await read('stats')).trim().split(/\s+/);
    if(data.length!==8) throw Error(tr('Проверьте версию серверной части и обновите страницу','Check the backend version and reload the page'));
    stats=data;
+   const info=await read('info');
+   if(liveVersion(info)!==VERSION) throw Error(tr('На роутере ','Router version ')+(liveVersion(info)||tr('другая версия','different version'))+tr(', в браузере ',', browser version ')+VERSION+tr('. Заново откройте «Пакеты группой» через меню LuCI.','. Reopen Batch packages from the LuCI menu.'));
+   held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
+   const [backend,os,cpu,device]=info.split('\n')[0].split('\t');
+   opkg=backend.endsWith(' opkg');release=os;arch=cpu;model=device;
+   readonly=opkg||!L.hasViewPermission();
+   if(opkg)return;
+   if(!guardStarted){guardStarted=true;checkGuard(true);}
    const lines=(await read('storage')).trimEnd().split('\n');
    const [key,status,dir]=lines.shift().split(' ');
    storeKey=key;ready=status==='yes';folder=dir||'';
    drives=lines.filter(Boolean).map(l=>[l.slice(0,64),l.slice(65)]);
-   const info=await read('info');
-   if(liveVersion(info)!==VERSION) throw Error(tr('На роутере ','Router version ')+(liveVersion(info)||tr('другая версия','different version'))+tr(', в браузере ',', browser version ')+VERSION+tr('. Заново откройте «Пакеты группой» через меню LuCI.','. Reopen Batch packages from the LuCI menu.'));
-   held=new Set(info.trim().split('\n').slice(1).filter(Boolean));
    if(tab===5) await loadPolicy();
   }
   function indexed(arr) {
@@ -294,6 +332,11 @@ return view.extend({
    await settings();
    const current=indexed(await query('installed'));
    const up=indexed(await query('updates'));
+   if(opkg){
+    installed=current;updates=up;catalog=null;
+    for(const [name,item] of up) if(!installed.has(name)) installed.set(name,{name,version:item.previous});
+    return;
+   }
    held.forEach(n=>up.delete(n));
    const versions=await query('versions');
    const known=new Set(versions.map(p=>p.name+'='+p.version));
@@ -593,7 +636,7 @@ return view.extend({
   function packageInfo(n){
    task(tr('Сведения о пакете','Package details'),async()=>{
     const current=installed.get(n);
-    const meta=async key=>fs.exec_direct(helper,[key,n],'json');
+    const meta=async key=>opkg?opkgDetails(await fs.exec_direct(helper,[key,n],'text'),n,key==='localmeta'):fs.exec_direct(helper,[key,n],'json');
     const local=current?await meta('localmeta'):null;
     const pkg=local?.packages?.find(p=>p.name===n&&p.version===current.version);
     if(current&&!pkg) throw Error(tr('Установленная версия изменилась. Перечитайте списки.','Installed version changed. Reload the lists.'));
@@ -614,13 +657,15 @@ return view.extend({
     if(pkg){
      field(tr('На диске','On disk'),size(pkg['installed-size']));
      field(tr('Зависимости установленной версии','Installed dependencies'),list(pkg.depends));
-     field(tr('От этого пакета зависят','Required by'),list(pkg['reverse-depends']));
+     if(opkg)field(tr('Архитектура','Architecture'),pkg.architecture||arch);
+     else field(tr('От этого пакета зависят','Required by'),list(pkg['reverse-depends']));
     }
     if(!repos.length) field(tr('В репозиториях','Repositories'),held.has(n)?tr('Проверка отключена в исключениях','Skipped due to exclusion'):problem||tr('Нет совпадения в текущих индексах','No match in current indexes'));
     for(const p of repos){
      parts.push(E('hr'));
      field(tr('Доступно','Available'),p.version);
-     field(tr('Репозитории этой версии','Repositories for this version'),list(p.repositories?.filter(r=>!r.endsWith('/installed'))));
+     if(opkg)field(tr('Архитектура','Architecture'),p.architecture||arch);
+     else field(tr('Репозитории этой версии','Repositories for this version'),list(p.repositories?.filter(r=>!r.endsWith('/installed'))));
      field(tr('Загрузка','Download'),size(p['file-size']));
      field(tr('Размер после установки','Installed size'),size(p['installed-size']));
      field(tr('Зависимости этой версии','Dependencies for this version'),list(p.depends));
@@ -729,7 +774,7 @@ return view.extend({
   }
   let reflow=null;
   function packages(category){
-   const add=tab===3, list=tab===2||tab===4;
+   const add=tab===3, list=opkg||tab===2||tab===4;
    const source=tab===1?updates:add?catalog:installed;
    const all=(tab===4?[...held]:[...source.keys()]).filter(n=>!add||!installed.has(n));
    const saved=list?[]:readSelection(add);
@@ -838,7 +883,7 @@ return view.extend({
     top.replaceChildren(pager(info));
     bottom.replaceChildren();
     if(compact.matches&&pageCount()>1) bottom.append(pager(E('strong',{},[txt(tr('Страница ','Page ')+(page+1)+tr(' из ',' of ')+pageCount())])));
-    const columns=add?[0,1,3,4]:[0,1,2,3,4];
+    const columns=opkg?(add?[0,1,3]:[0,1,2,3]):add?[0,1,3,4]:[0,1,2,3,4];
     const labels=[tr('Пакет','Package'),tr('Категория','Category'),tr('Установлено','Installed'),tr('Доступно','Available'),list?tr('На диске','On disk'):tr('Загрузка','Download')];
     sortBox.replaceChildren();
     if(compact.matches){
@@ -853,7 +898,7 @@ return view.extend({
      asc=key===i?!asc:true;key=i;find();
     }));
     if(!list) headers.unshift(head);
-    headers.push(tr('Исключения','Exclusions'));
+    if(!opkg)headers.push(tr('Исключения','Exclusions'));
     const pageRows=pageSize?filtered.slice(page*pageSize,(page+1)*pageSize):filtered;
     const rows=pageRows.map(n=>{
      const title=E('span',{title:source.get(n)?.description||''},[txt(n)]);
@@ -868,9 +913,9 @@ return view.extend({
       cb.onchange=()=>{if(cb.checked) selected.add(n);else selected.delete(n);save();if(only) find();else count();};
       row.unshift(cb);
      }
-     row.push(action(held.has(n)?tr('Вернуть','Restore'):tr('Исключить','Exclude'),()=>toggle(n)));
+     if(!opkg)row.push(action(held.has(n)?tr('Вернуть','Restore'):tr('Исключить','Exclude'),()=>toggle(n)));
      if(compact.matches) return mobileCard(title,list?null:row[0],cells[1],
-      columns.filter(i=>i>=2).map(i=>[labels[i],cells[i]]),E('div',{style:'display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end'},[more,row[row.length-1]]));
+      columns.filter(i=>i>=2).map(i=>[labels[i],cells[i]]),E('div',{style:'display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end'},opkg?[more]:[more,row[row.length-1]]));
      return row;
     });
     grid.replaceChildren(rows.length?(compact.matches?E('div',{class:'bp53-list'},rows):table(headers,rows)):E('p',{},[txt(tr('В этом списке ничего нет. Проверьте фильтр и индексы.','Nothing here. Check filters and indexes.'))]));
@@ -973,7 +1018,7 @@ return view.extend({
    const repo='https://github.com/Yrasoff/luci-app-batchpkg';
    const link=(name,path)=>E('a',{href:repo+path,target:'_blank',rel:'noopener noreferrer'},[txt(name)]);
    panel.append(E('h3',{},[txt('luci-app-batchpkg · '+RELEASE)]),
-    E('p',{},[txt(tr('Групповая установка и обновление пакетов в OpenWrt с APK.','Batch installation and updates for OpenWrt with APK.'))]),
+    E('p',{},[txt(opkg?tr('Просмотр пакетов OPKG в OpenWrt 24.10.','Browse OPKG packages on OpenWrt 24.10.'):tr('Групповая установка и обновление пакетов в OpenWrt с APK.','Batch installation and updates for OpenWrt with APK.'))]),
     cards([[tr('Автор','Author'),'Yrasoff'],[tr('Версия пакета','Package version'),VERSION],[tr('Канал','Channel'),stats[4]],[tr('Лицензия','License'),'MIT']]),
     bar(link('GitHub',''),link(tr('Документация','Documentation'),ru?'/blob/main/README.md':'/blob/main/README.en.md'),
      link(tr('История изменений','Changelog'),'/blob/main/CHANGELOG.md'),link(tr('Выпуски','Releases'),'/releases'),
@@ -985,7 +1030,7 @@ return view.extend({
    storagePicker();
    const field=E('input',{type:'number',min:4,max:4096,step:1,value:stats[3],style:'max-width:9em','aria-label':tr('Резерв МиБ','Reserve MiB')});
    const track=select([['stable','Stable'],['development','Development']],stats[4],()=>{});
-   panel.append(E('h3',{},[txt(tr('Параметры APK','APK settings'))]),
+   panel.append(E('h3',{},[txt(tr('Параметры пакетного менеджера','Package manager settings'))]),
     bar(txt(tr('Оставлять свободно, МиБ','Keep free, MiB')),field,txt(tr('Канал приложения','App channel')),track,action(tr('Сохранить','Save'),()=>task(tr('Настройки','Settings'),async()=>{
      await execute(['settings',field.value,track.value]);await settings();versionInfo='';draw();show(tr('Настройки сохранены','Settings saved'));
     }),true)),
@@ -1026,14 +1071,15 @@ return view.extend({
     if(i===3&&!catalog) catalog=indexed(await query('catalog'));
     if(i===6) report=await read('history');
     if([0,4,5,7].includes(i)) await settings();
-    if(i===0||i===7) await loadMonitoring();
+    if(!opkg&&(i===0||i===7)) await loadMonitoring();
     if(i===5&&tab!==5) await loadPolicy();
     tab=i;notice.replaceChildren();draw(category);
    });
   }
   function navigation(){
-   if(!compact.matches){nav.replaceChildren(bar(...tabs.map((label,i)=>button(label,()=>open(i),tab===i))));return;}
-   const picker=select(tabs.map((name,i)=>[i,name]),tab,value=>{picker.value=String(tab);open(+value);});
+   const visible=tabs.map((name,i)=>[i,name]).filter(([i])=>!opkg||i<4||i===8);
+   if(!compact.matches){nav.replaceChildren(bar(...visible.map(([i,label])=>button(label,()=>open(i),tab===i))));return;}
+   const picker=select(visible,tab,value=>{picker.value=String(tab);open(+value);});
    picker.setAttribute('aria-label',tr('Раздел приложения','Application section'));
    nav.replaceChildren(E('div',{class:'bp53-nav'},[picker]));
   }
@@ -1042,13 +1088,33 @@ return view.extend({
    navigation();if(reflow) reflow();
   }
   compact.addEventListener?.('change',resize);
+  function systemCards(){
+   return cards([[tr('Устройство','Device'),model||'—'],['OpenWrt',release||'—'],
+    [tr('Архитектура','Architecture'),arch||'—'],[tr('Пакетный менеджер','Package manager'),opkg?'OPKG':'APK']]);
+  }
+  function drawOpkg(category){
+   header.replaceChildren(cards([[tr('Обновления','Updates'),updates.size,()=>open(1)],
+    [tr('Установлено','Installed'),installed.size,()=>open(2)],['Linux',stats[2]],
+    [tr('Свободно на /','Free on /'),size(stats[0]*1024)]]),
+    bar(button(tr('Перечитать','Reload'),()=>refresh(false)),
+     txt(tr('OPKG · Только просмотр. Для обновления индексов используйте штатный менеджер LuCI.','OPKG · Read only. Refresh indexes in the built-in LuCI package manager.'))));
+   navigation();reflow=null;panel.replaceChildren();
+   if(tab===0){
+    const counts=groups.map(()=>0);
+    for(const n of updates.keys()) counts[group(n)]++;
+    panel.append(systemCards(),E('h3',{},[txt(tr('Обновления по категориям','Updates by category'))]),
+     cards(groups.map((g,i)=>[g,counts[i],()=>open(1,i),colors[i]])));
+   }else if(tab===8)about();
+   else packages(category);
+  }
   function draw(category=-1){
+   if(opkg)return drawOpkg(category);
    header.replaceChildren(cards([[tr('Обновления','Updates'),updates.size,()=>open(1)],[tr('Установлено','Installed'),installed.size,()=>open(2)],[tr('Исключения','Exclusions'),held.size,()=>open(4)],[tr('Свободно на /','Free on /'),size(stats[0]*1024)]]),
     bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),button(tr('Перечитать','Reload'),()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
    navigation();reflow=null;
    panel.replaceChildren();
    if(tab===0){
-    panel.append(overview(),connectionSummary(),
+    panel.append(systemCards(),overview(),connectionSummary(),
      bar(button(tr('Настроить проверку APK','Configure APK checks'),()=>open(7)),txt(statusText(monitoring.lastScan)||tr('Нет результатов автоматической проверки','No automatic check results'))),
      bar(button(tr('Проверить сеть','Check network'),diagnose),action(tr('Проверить защиту','Test guard'),()=>task(tr('Проверка защиты','Testing guard'),async()=>{
       show((await execute(['guardtest'])).trim());
@@ -1069,9 +1135,8 @@ return view.extend({
    else if(tab===7) options();
    else about();
   }
-  panel.append(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true)),button(tr('Перечитать','Reload'),()=>refresh(false)));
+  panel.append(button(tr('Перечитать','Reload'),()=>refresh(false)));
   refresh(false);
-  checkGuard(true);
   return root;
  }
 });

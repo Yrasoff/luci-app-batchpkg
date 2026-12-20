@@ -5,7 +5,7 @@ state=/tmp/luci-batchpkg
 holds=/etc/batchpkg.excludes
 mkdir -p "$state" || exit 1
 [ ! -L "$state" ] && ls -ldn "$state" | awk -v owner="$(id -u)" '$1=="drwx------" && $3==owner {ok=1} END{exit !ok}' || exit 1
-version=1.0.0
+version=1.0.101
 prefs=/etc/batchpkg.settings
 reserve=4
 channel=stable
@@ -800,6 +800,36 @@ run() {
   preview|apply) transaction "$@" ;;
  esac
 }
+# The 24.10 preview only reads OPKG data. Never forward arbitrary arguments.
+platform=apk
+if [ -r /etc/openwrt_release ]; then
+ . /etc/openwrt_release
+ case "$DISTRIB_RELEASE" in
+   24.10|24.10.*) platform=opkg ;;
+   25.12|25.12.*) platform=apk ;;
+   *) echo "Unsupported OpenWrt $DISTRIB_RELEASE" >&2; exit 2 ;;
+ esac
+fi
+if [ "$1" = info ]; then
+ printf 'batchpkg=%s %s\t%s\t%s\t%s\n' "$version" "$platform" "$DISTRIB_RELEASE" "$DISTRIB_ARCH" "$(cat /tmp/sysinfo/model 2>/dev/null)"
+ if [ "$platform" = apk ] && [ -f "$holds" ]; then cat "$holds"; fi
+ exit 0
+fi
+if [ "$platform" = opkg ]; then
+ case "$1" in
+   stats) echo "$(free_kb /) $(free_kb /tmp) $(uname -r) 0 preview 0 0 0" ;;
+   installed) exec /bin/opkg list-installed ;;
+   updates) exec /bin/opkg list-upgradable ;;
+   catalog) exec /bin/opkg list ;;
+   localmeta|repometa)
+     [ "$#" = 2 ] && valid "$2" || exit 2
+     case "$2" in *.ipk) exit 2;; esac
+     if [ "$1" = localmeta ]; then exec /bin/opkg status "$2"; fi
+     exec /bin/opkg info "$2" ;;
+   *) echo 'OPKG: только просмотр / read-only' >&2; exit 2 ;;
+ esac
+ exit 0
+fi
 case "$1" in
  localmeta|repometa)
    [ "$#" = 2 ] && valid "$2" || exit 2
@@ -827,8 +857,6 @@ case "$1" in
  health) health; exit 0 ;;
  installed) exec apk query --fields name,version,installed-size,description --format json --installed --from system '*' ;;
  catalog) exec apk query --fields name,version,description,file-size --format json --available '*' ;;
- info) echo "batchpkg=$version · Свободно на /: $(free_kb /) КиБ · /tmp: $(free_kb /tmp) КиБ · Linux $(uname -r)"
-       [ ! -f "$holds" ] || cat "$holds"; exit 0 ;;
  history|progress) [ ! -f "$state/$1" ] || cat "$state/$1"; exit 0 ;;
  guardtest|confirm|monitor|autoscan|botstore|botclear|bottest|manage|verify|manifest|refresh|preview|apply|hold|unhold|snapshot|scheduled|schedule|retention|settings|check|destination|suggest|selfupdate) action=$1; shift ;;
  *) exit 2 ;;

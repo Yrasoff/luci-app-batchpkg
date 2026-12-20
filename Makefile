@@ -1,9 +1,9 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-batchpkg
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.0.101
 PKG_RELEASE:=1
-APP_RELEASE:=1.0.0
+APP_RELEASE:=1.1.0-beta.1
 PKG_LICENSE:=MIT
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
 
@@ -13,7 +13,7 @@ define Package/luci-app-batchpkg
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
-  TITLE:=Batch package manager for APK
+  TITLE:=Batch package manager for APK and OPKG inventory
   DEPENDS:=+luci-base +flock
   PKGARCH:=all
 endef

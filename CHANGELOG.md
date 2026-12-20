@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0-beta.1 · OPKG preview
+
+OpenWrt 24.10 с OPKG — просмотр установленных пакетов, доступных обновлений, каталога и сведений о пакетах. Изменение пакетов отключено. Для 24.10 выберите IPK или универсальный установщик. Для 25.12 доступен APK. Номер пакета 1.0.101. Стабильная версия остаётся 1.0.0.
+
+Read-only OPKG support for OpenWrt 24.10. Choose IPK for 24.10, APK for 25.12 or the universal installer. No OpenWrt 23.05 support.
+
+[Инструкция](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.1.0-beta.1/README.md) · [English](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.1.0-beta.1/README.en.md)
+
 ## 1.0.0 · Stable
 
 Первый стабильный выпуск для OpenWrt 25.12 с APK. Включает все исправления 1.0.0-rc.3.
