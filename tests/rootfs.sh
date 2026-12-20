@@ -63,6 +63,9 @@ sudo chroot "$root" /bin/sh -ec '
  commit upgrade bp-a bp-b
  test "$(cat /bp-a)" = 2
  test "$(cat /bp-b)" = 2
+ opkg --noaction --force-reinstall install bp-b
+ test -f /bp-b
+ opkg --force-reinstall install bp-b
  commit del bp-b
  test ! -f /bp-b
  echo "OPKG offline transaction tests OK"
