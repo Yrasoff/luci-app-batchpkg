@@ -22,3 +22,23 @@ sudo chroot "$root" /bin/sh -ec '
  "$h" catalog >/tmp/catalog
  if "$h" apply upgrade busybox; then exit 1; fi
 '
+bash tests/feed.sh "$tmp/feed"
+sudo cp -r "$tmp/feed" "$root/tmp/"
+sudo chroot "$root" /bin/sh -ec '
+ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ echo "src bp file:///tmp/feed" >/etc/opkg/distfeeds.conf
+ echo > /etc/opkg/customfeeds.conf
+ cat /etc/opkg.conf
+ gzip -c /tmp/feed/list1 >/var/opkg-lists/bp
+ opkg list | grep bp-
+ opkg info bp-a
+ opkg --noaction install bp-a bp-b
+ opkg install bp-a bp-b
+ cat /tmp/feed/list1 /tmp/feed/list2 | gzip >/var/opkg-lists/bp
+ opkg list-upgradable
+ opkg info bp-a
+ opkg --noaction upgrade bp-a bp-b
+ opkg --noaction remove bp-a bp-b
+ opkg upgrade bp-a bp-b
+ opkg remove bp-a bp-b
+'
