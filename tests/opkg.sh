@@ -47,7 +47,7 @@ chmod +x "$d/bin/opkg" "$d/etc/init.d/rpcd"
 echo "DISTRIB_RELEASE='24.10.4'
 DISTRIB_ARCH='mipsel_24kc'" >"$d/etc/openwrt_release"
 version=$(sed -n 's/^PKG_VERSION:=//p' Makefile)
-sed -e '3d' -e "s|/tmp/|$d/tmp/|g;s|/bin/opkg|$d/bin/opkg|g;s|/etc/|$d/etc/|g;s|/usr/|$d/usr/|g;s|/www/|$d/www/|g" "versions/batchpkg-$version.sh" >"$d/install"
+sed -e '3d' -e "s|/tmp/|$d/tmp/|g;s|/bin/opkg|$d/bin/opkg|g;s|/etc/|$d/etc/|g;s|/usr/|$d/usr/|g;s|/www/|$d/www/|g" "batchpkg-$version.sh" >"$d/install"
 printf '#!/bin/sh\nexit 1\n' >"$d/bin/sysupgrade"
 chmod +x "$d/bin/sysupgrade"
 export PATH="$d/bin:$PATH"

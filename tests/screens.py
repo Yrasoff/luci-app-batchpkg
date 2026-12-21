@@ -27,9 +27,9 @@ host = r"""([src,version,lang,opkg])=>{
  const names=['ca-bundle','dnsmasq','libexpat','luci-app-acme','luci-app-openvpn','luci-i18n-acme-ru','luci-theme-bootstrap','netifd','ucode'];
  const installed=names.map((name,i)=>({name,version:['20260816-r2','2.93-r5','2.8.4-r1'][i]||'26.345.78775~a82301f'}));
  const updates=names.map((name,i)=>({name,version:['20261130-r1','2.93-r6','2.11.0-r1'][i]||'26.351.65177~4574ce5','file-size':[105974,156120,56320,9821,13210,5480,15013,73523,27188][i]}));
- const data={info:'batchpkg='+version+' demo',stats:'26661000 1985400 6.12.112 4 development 4000 1797660000 1797665400',
+ const data={health:'LAN активна: да · маршрут IPv4: да · DNS openwrt.org: да',info:'batchpkg='+version+' apk\t25.12.6\taarch64_generic\tFriendlyElec NanoPi R5C',stats:'26661000 1985400 6.12.112 4 development 4000 1797660000 1797665400',
  storage:'a'.repeat(64)+' yes batchpkg-abc123\n'+'a'.repeat(64)+' /mnt/backups',
- policy:'off 3 10 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 124567 9 10 0\nconfig-20261219-050000-abc123.tar.gz managed 1 0 123456 8 10 0\nconfig-20261218-050000-abc123.tar.gz legacy 0 0 122345 7 10 0',monitoring:'off 8 no no',protection:'idle - 0',installed,updates,versions:updates};
+ policy:'off 3 10 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 124567 9 10 0\nconfig-20261219-050000-abc123.tar.gz managed 1 0 123456 8 10 0\nconfig-20261218-050000-abc123.tar.gz legacy 0 0 122345 7 10 0',monitoring:'off 8 no no\n2026-12-19 08:17:00 · APK',protection:'idle - 0',installed,updates,versions:updates};
  if(opkg)Object.assign(data,{
  info:'batchpkg='+version+' opkg\t24.10.4\tmipsel_24kc\tXiaomi Mi Router 3G',
  stats:'32256 123084 6.6.110 0 preview 0 0 0',
@@ -47,6 +47,11 @@ with sync_playwright() as pw:
             page.set_content('<!doctype html><meta charset="utf-8"><body></body>')
             page.add_style_tag(content=style)
             page.evaluate(host,[view,version,lang])
+            page.get_by_text('Обновления по категориям' if lang=='ru' else 'Updates by category',exact=True).wait_for(timeout=8000)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert '2026-12-19 08:17:00' in page.locator('body').inner_text()
+            page.screenshot(path=f'dist/overview-{name}-{lang}.png')
+            page.get_by_role('button',name='Открыть · Обновления' if lang=='ru' else 'Open · Updates',exact=True).click()
             page.wait_for_selector('table' if name=='desktop' else '.bp53-item',timeout=8000)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert ('Batch packages' if lang=='en' else 'Пакеты группой') in page.locator('h2').inner_text()
@@ -65,6 +70,9 @@ with sync_playwright() as pw:
             page.set_content('<!doctype html><meta charset="utf-8"><body></body>')
             page.add_style_tag(content=style)
             page.evaluate(host,[view,version,lang,True])
+            page.get_by_text('Обновления по категориям' if lang=='ru' else 'Updates by category',exact=True).wait_for(timeout=8000)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.get_by_role('button',name='Открыть · Обновления' if lang=='ru' else 'Open · Updates',exact=True).click()
             page.wait_for_selector('table' if name=='desktop' else '.bp53-item',timeout=8000)
             assert 'OPKG' in page.locator('body').inner_text()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

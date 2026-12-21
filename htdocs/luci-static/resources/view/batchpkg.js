@@ -149,8 +149,8 @@ async function execute(args) {
  if (!status || status[1] !== '0') throw Error(status ? data.slice(0,status.index) + tr(' (код ',' (code ') + status[1] + ')' : data || tr('Нет ответа','No response'));
  return data.slice(0,status.index);
 }
-const VERSION='1.0.103';
-const RELEASE='1.1.0-beta.3';
+const VERSION='1.0.104';
+const RELEASE='1.0.104';
 const groups=[tr('Обычные','Regular'),tr('Интерфейс','Interface'),tr('Сеть','Network'),tr('Критические','Critical')];
 const colors=['#22986e','#b29320','#de792e','#d75158'];
 const tabs=[tr('Обзор','Overview'),tr('Обновления','Updates'),tr('Установленные','Installed'),tr('Доступные','Available'),tr('Исключения','Exclusions'),tr('Резервные копии','Backups'),tr('История','History'),tr('Настройки','Settings'),tr('О приложении','About')];
@@ -200,10 +200,10 @@ function details(label,s) {
  return E('details',{style:'margin:1em 0'},[E('summary',{style:'cursor:pointer'},[txt(label)]),block(s)]);
 }
 function cards(items) {
- return E('div',{class:'bp53-metrics',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value,click,color])=>
+ return E('div',{class:'bp53-metrics',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8em;margin:1em 0'},items.map(([label,value,click,color,note])=>
   E(click?'button':'div',{...(click?{type:'button',click,'aria-label':tr('Открыть · ','Open · ')+label}:{}),
    style:'display:block;box-sizing:border-box;min-width:0;width:100%;height:auto;white-space:normal;text-align:left;color:inherit;line-height:1.35;overflow-wrap:anywhere;border:1px solid rgba(128,128,128,.32);background:rgba(128,128,128,.055);padding:1em;border-radius:9px;'+(click?'cursor:pointer;':'')+(color?'border-left:4px solid '+color:'')},[
-   E('span',{style:'opacity:.8'},[txt(label+(click?' ›':''))]),E('strong',{style:'display:block;font-size:1.18em;margin-top:.25em'},[txt(value)])])));
+   E('span',{style:'opacity:.8'},[txt(label+(click?' ›':''))]),E('strong',{style:'display:block;font-size:1.18em;margin-top:.25em'},[typeof value==='object'?value:txt(value)]),...(note?[E('small',{style:'display:block;white-space:normal;line-height:1.4;margin-top:.35em'},[txt(note)])]:[])])));
 }
 function parsePlan(plan) {
  const rows=[];
@@ -232,7 +232,7 @@ return view.extend({
   const panel=E('div'), notice=E('div',{'aria-live':'polite'}), header=E('div'), nav=E('div');
   const guardBar=E('div',{style:'scroll-margin-top:85px'});
   const root=E('div',{class:'bp53-root'},[E('style',{},[txt(phoneStyle)]),E('h2',{},[txt(tr('Пакеты группой · ','Batch packages · ')+RELEASE)]),guardBar,header,nav,notice,panel]);
-  let tab=1,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
+  let tab=0,installed=new Map(),updates=new Map(),catalog,held=new Set(),stats=[],busy=false;
   let pageSize=compact.matches?25:50, missing=[], outdated=[], network='', networkAt='', last='', report='', versionInfo='';
   const read=k=>fs.exec_direct(helper,[k],'text');
   const action=(label,fn,primary=false,off=false)=>{
@@ -351,6 +351,10 @@ return view.extend({
     show(sync?tr('Списки обновлены','Indexes updated'):tr('Списки перечитаны','Lists reloaded'),sync?last:'');
     await reload();
     if(tab===3) catalog=indexed(await query('catalog'));
+    if(!opkg){
+     diagnose();
+     try {await loadMonitoring();} catch(err){monitoring={};}
+    }
     draw();
    },sync);
   }
@@ -361,12 +365,21 @@ return view.extend({
     show(n+(held.has(n)?tr(' добавлен в исключения',' excluded'):tr(' возвращён в список',' returned to the list'))+'.');
    });
   }
-  function diagnose(){
-   task(tr('Проверка сети','Network check'),async()=>{notice.replaceChildren();
-    network='';networkAt='';
-    try {network=(await read('health')).trim()||tr('Диагностика не вернула данных','No diagnostic data');}
-    catch(err){network=tr('Ошибка проверки сети: ','Network check failed: ')+err.message;}
-    networkAt=new Date().toLocaleTimeString(locale);draw();});
+  let networkGeneration=0,networkCard,networkLog;
+  function paintNetwork(){
+   const healthy=/LAN активна: да/.test(network)&&/маршрут IPv4: да/.test(network)&&/DNS openwrt.org: да/.test(network);
+   const summary=!network?tr('Проверяем…','Checking…'):healthy?tr('LAN, IPv4 и DNS в норме','LAN, IPv4 and DNS OK'):tr('Требует проверки','Check connectivity');
+   if(networkCard)networkCard.replaceChildren(txt(summary+(networkAt?' · '+networkAt:'')));
+   if(networkLog)networkLog.replaceChildren(txt(statusText(network)||tr('Проверяем сеть…','Checking network…')));
+  }
+  async function diagnose(){
+   const generation=++networkGeneration;
+   network='';networkAt='';paintNetwork();
+   let result;
+   try {result=(await read('health')).trim()||tr('Диагностика не вернула данных','No diagnostic data');}
+   catch(err){result=tr('Ошибка проверки сети: ','Network check failed: ')+err.message;}
+   if(generation!==networkGeneration)return;
+   network=result;networkAt=new Date().toLocaleTimeString(locale);paintNetwork();
   }
   let policy;
   async function loadPolicy(){
@@ -654,6 +667,7 @@ return view.extend({
          last=await execute(timeout?['apply','guarded',String(timeout),...args]:['apply',...args]);
          removeSelection(add,names);
          const checks=last.split('\n').filter(l=>/^(До:|После:|⚠)/.test(l));
+         networkGeneration++;
          network=checks.find(l=>l.startsWith('После:'))||'';networkAt=network?new Date().toLocaleTimeString(locale):'';
          show([tr('APK завершил операцию. Изменений по плану: ','APK finished. Planned changes: ')+plan.rows.length,...checks].join('\n'),last);
         } finally {
@@ -733,15 +747,16 @@ return view.extend({
     else bytes+=Number(p['file-size']);
    }
    const stamp=(v,empty)=>+v>0?new Date(+v*1000).toLocaleString(locale):empty;
-   const healthy=/LAN активна: да/.test(network)&&/маршрут IPv4: да/.test(network)&&/DNS openwrt.org: да/.test(network);
-   const net=!network?tr('Не проверена','Not checked'):healthy?tr('LAN, IPv4 и DNS в норме','LAN, IPv4 and DNS OK'):tr('Требует проверки','Check connectivity');
+   networkCard=E('span',{'aria-live':'polite'});
+   networkLog=block('');
+   paintNetwork();
    return E('div',{},[
     E('h3',{},[txt(tr('Обновления по категориям','Updates by category'))]),
     cards(groups.map((g,i)=>[g,totals[i],()=>open(1,i),colors[i]])),
     cards([[tr('Загрузка без зависимостей','Download excluding dependencies'),unknown===updates.size&&unknown?tr('Нет данных','No data'):size(bytes)+(unknown?tr(' + ещё ',' + ')+unknown+tr(' без размера',' of unknown size'):''),()=>open(1)],
      [tr('Индексы обновлены','Indexes updated'),stamp(stats[7],tr('Нет данных','No data'))],
      [tr('Последняя копия','Latest backup'),ready?stamp(stats[6],+stats[5]?tr('Дата неизвестна','Date unknown'):tr('Нет копии','No backup')):tr('Диск недоступен','Drive unavailable'),()=>open(5)],
-     [tr('Сеть','Network')+(networkAt?' · '+networkAt:''),net,diagnose]])
+     [tr('Сеть','Network'),networkCard]])
    ]);
   }
   function categoryHint(){
@@ -1156,7 +1171,7 @@ return view.extend({
     bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),
      button(tr('Перечитать','Reload'),()=>refresh(false)),
      action(tr('Скачать копию настроек','Download configuration backup'),()=>task(tr('Скачивание','Downloading'),()=>download()),false,!+stats[5])),
-    skipBackup?backupWarning():E('small',{},[txt(tr('OPKG · До 50 пакетов. Защищённые пакеты заблокированы. Копия настроек перезаписывается перед операцией и хранится до перезагрузки.','OPKG · Up to 50 packages. Protected packages are blocked. The backup is replaced before each operation and lost on reboot.'))]));
+    skipBackup?backupWarning():E('small',{},[txt(tr('OPKG (бета) · До 50 пакетов. Защищённые пакеты заблокированы. Копия настроек перезаписывается перед операцией и хранится до перезагрузки.','OPKG (beta) · Up to 50 packages. Protected packages are blocked. The backup is replaced before each operation and lost on reboot.'))]));
    navigation();reflow=null;panel.replaceChildren();
    if(tab===0){
     const counts=groups.map(()=>0);
@@ -1169,16 +1184,20 @@ return view.extend({
   }
   function draw(category=-1){
    if(opkg)return drawOpkg(category);
-   header.replaceChildren(cards([[tr('Обновления','Updates'),updates.size,()=>open(1)],[tr('Установлено','Installed'),installed.size,()=>open(2)],[tr('Исключения','Exclusions'),held.size,()=>open(4)],[tr('Свободно на /','Free on /'),size(stats[0]*1024)]]),
-    bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),button(tr('Перечитать','Reload'),()=>refresh(false)),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
+   const scan=/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.exec(monitoring.lastScan||'');
+   const note=scan?tr('Проверка · ','Last check · ')+scan[0]:
+    +stats[7]>0?tr('Индексы · ','Indexes · ')+new Date(+stats[7]*1000).toLocaleString(locale):
+    tr('Нет данных о проверке','No check data');
+   header.replaceChildren(cards([[tr('Обновления','Updates'),updates.size,()=>open(1),null,note],[tr('Установлено','Installed'),installed.size,()=>open(2)],[tr('Исключения','Exclusions'),held.size,()=>open(4)],[tr('Свободно на /','Free on /'),size(stats[0]*1024)]]),
+    bar(action(tr('Обновить списки','Refresh indexes'),()=>refresh(true),true),button(tr('Перечитать','Reload'),()=>refresh(false)),
+     action(tr('Проверить защиту','Test guard'),()=>task(tr('Проверка защиты','Testing guard'),async()=>{
+      show((await execute(['guardtest'])).trim());
+     })),txt('Linux '+stats[2]+' · /tmp '+size(stats[1]*1024))));
    navigation();reflow=null;
    panel.replaceChildren();
    if(tab===0){
     panel.append(systemCards(),overview(),connectionSummary(),
-     bar(button(tr('Настроить проверку APK','Configure APK checks'),()=>open(7)),txt(statusText(monitoring.lastScan)||tr('Нет результатов автоматической проверки','No automatic check results'))),
-     bar(button(tr('Проверить сеть','Check network'),diagnose),action(tr('Проверить защиту','Test guard'),()=>task(tr('Проверка защиты','Testing guard'),async()=>{
-      show((await execute(['guardtest'])).trim());
-     }))),block(statusText(network)||tr('Проверка сети ещё не выполнялась.','No network check yet.')),
+     networkLog,
      details(tr('Старая версия вне индекса (','Older version outside indexes (')+outdated.length+')',outdated.join('\n')||tr('Нет','None')),
      details(tr('Без совпадения и обновлений (','No match or upgrade (')+missing.length+')',missing.join('\n')||tr('Нет','None')));
     offer();

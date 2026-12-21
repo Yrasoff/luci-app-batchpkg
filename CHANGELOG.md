@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.104 · Stable APK
+
+- При открытии приложения загружается «Обзор». После чтения списков пакетов автоматически запускается проверка сети.
+- Карточка «Обновления» показывает дату последней проверки APK. Расписание доступно в «Настройках».
+- «Проверить защиту» перенесена после «Перечитать», перед версией Linux и свободным местом в /tmp.
+- В «Настройках» можно отключить автоматический архив перед изменением пакетов. По умолчанию он включён. Отключение сохраняется после перезагрузки.
+- Стабильный выпуск для OpenWrt 25.12 с APK. Поддержка OPKG в OpenWrt 24.10 остаётся тестовой.
+
+Overview now opens first, with background network diagnostics, an APK check timestamp on Updates and Test guard next to Reload. Settings includes a persistent opt-out for automatic pre-transaction backups. OPKG remains experimental.
+
+[Установка](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.0.104/README.md) · [English](https://github.com/Yrasoff/luci-app-batchpkg/blob/v1.0.104/README.en.md)
+
 ## 1.1.0-beta.3 · OPKG и APK
 
 OPKG учитывает одинаковые строки установки и обновления общей зависимости один раз, включая случай Vantage. Противоречивые версии и неполные планы блокируются.

@@ -3,14 +3,14 @@
 [Русский](README.md) · [English](README.en.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/Yrasoff/luci-app-batchpkg/releases)
 
 [![OpenWrt](https://github.com/Yrasoff/luci-app-batchpkg/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Yrasoff/luci-app-batchpkg/actions/workflows/release.yml)
-[![Stable 1.0.0](https://img.shields.io/badge/Stable-1.0.0-22865b)](channels/stable.txt)
+[![Stable 1.0.104](https://img.shields.io/badge/Stable-1.0.104-22865b)](channels/stable.txt)
 [![MIT](https://img.shields.io/badge/license-MIT-357ac3)](LICENSE)
 
 Select packages, review the combined APK plan and apply changes in one operation. **System → Batch packages** runs alongside the standard LuCI package manager on OpenWrt 25.12 with APK. For OpenWrt 24.10 see the separate preview below.
 
 <p>
-  <img alt="LuCI desktop" width="72%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0/desktop-en.png">
-  <img alt="LuCI mobile" width="20%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.0/mobile-en.png">
+  <img alt="LuCI desktop" width="72%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.104/desktop-en.png">
+  <img alt="LuCI mobile" width="20%" src="https://github.com/Yrasoff/luci-app-batchpkg/releases/download/v1.0.104/mobile-en.png">
 </p>
 
 The previews show the stable release with sample data. Your LuCI theme determines the final appearance.
@@ -31,30 +31,36 @@ Choose the IPK from the [prerelease](https://github.com/Yrasoff/luci-app-batchpk
 ( f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/v1.1.0-beta.3/versions/batchpkg-1.0.103.sh && echo "8823fed5f39bd93135f34d9b8e59cafd3d721a5b58fb4a0c528ad7346454f250  $f" | sha256sum -c - && sh "$f" )
 ```
 
-Remove a script installation using the same verified [installer](versions/batchpkg-1.0.103.sh) with the `remove` argument. For IPK use `opkg remove luci-app-batchpkg`. APK features remain available on 25.12. Numeric package version 1.0.103. Stable and Development stay on 1.0.0. [Older installers](versions/). The rest of this guide covers **25.12 with APK**.
+Remove a script installation using the same verified [installer](versions/batchpkg-1.0.103.sh) with the `remove` argument. For IPK use `opkg remove luci-app-batchpkg`. APK features remain available on 25.12. Numeric package version 1.0.103. Stable and Development stay on 1.0.104. [Older installers](versions/). The rest of this guide covers **25.12 with APK**.
 
-## Install Stable 1.0.0
+## Install Stable 1.0.104
 
 LuCI selects Russian or English for the interface. Some logs and helper messages remain in their original language. Sign in to the router over SSH as root. The command needs wget, trusted HTTPS certificates and sha256sum. Review the installer and trust the source before running it.
 
 <!-- wget:start -->
 ```sh
-(f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/main/batchpkg-1.0.0.sh && sum=$(sha256sum "$f") && { [ "${sum%% *}" = 4106412ba102711d84ff6a10a1002b60352eb0b291ecc620e761d3569618c6f9 ] || { echo 'SHA-256 mismatch'; exit 1; }; } && sh "$f")
+(f=$(mktemp /tmp/batchpkg.XXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/Yrasoff/luci-app-batchpkg/main/batchpkg-1.0.104.sh && sum=$(sha256sum "$f") && { [ "${sum%% *}" = c438b0646a2a4d2fcb861c3479975418ce2d32dfe26a292feec49df2b1943c00 ] || { echo 'SHA-256 mismatch'; exit 1; }; } && sh "$f")
 ```
 <!-- wget:end -->
 
-The command checks the download before execution and removes the temporary file. The checksum comes from the same repository and does not authenticate the publisher. Alternatively download the [raw installer](batchpkg-1.0.0.sh), verify its hash independently, copy it to /tmp with SCP and run `sh /tmp/batchpkg-1.0.0.sh`. Sign back in after rpcd restarts. To uninstall, run the matching installer with the argument `remove`.
+The command checks the download before execution and removes the temporary file. The checksum comes from the same repository and does not authenticate the publisher. Alternatively download the [raw installer](batchpkg-1.0.104.sh), verify its hash independently, copy it to /tmp with SCP and run `sh /tmp/batchpkg-1.0.104.sh`. Sign back in after rpcd restarts. To uninstall, run the matching installer with the argument `remove`.
 
-## Upgrade to Stable 1.0.0
+## APK changes in 1.0.104
 
-For script installations, open **System → Batch packages → Settings**, choose **Stable**, save and select **Check for updates → Update application**. Confirm version **1.0.0** and sign back in after rpcd restarts. If you tested a release candidate, save Stable to receive stable releases only. For APK installations, use the package manager.
+Overview opens first. Network diagnostics run in the background after loading the package lists. Reload repeats the check. The Updates card opens the list and shows the latest APK check time, falling back to the index timestamp when available. Test guard follows Reload.
+
+Settings lets you disable pre-transaction configuration backups. Save the setting to persist it across reboots. Manual and scheduled backups, the recovery timer and application self-update backups work separately. OPKG remains experimental.
+
+## Upgrade to Stable 1.0.104
+
+For script installations, open **System → Batch packages → Settings**, choose **Stable**, save and select **Check for updates → Update application**. Confirm version **1.0.104** and sign back in after rpcd restarts. If you tested a release candidate, save Stable to receive stable releases only. For APK installations, use the package manager.
 
 ### Install the APK on a clean system
 
-Use either the script or APK throughout. Install LuCI and flock from trusted feeds first. Download the APK and SHA256SUMS from the [release](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.0.0). Copy the APK to /tmp and compare its sha256sum with a trusted digest. Prefer installation with a trusted signing key. If the build key is unavailable, only after independent verification, the following command allows untrusted packages for this transaction.
+Use either the script or APK throughout. Install LuCI and flock from trusted feeds first. Download the APK and SHA256SUMS from the [release](https://github.com/Yrasoff/luci-app-batchpkg/releases/tag/v1.0.104). Copy the APK to /tmp and compare its sha256sum with a trusted digest. Prefer installation with a trusted signing key. If the build key is unavailable, only after independent verification, the following command allows untrusted packages for this transaction.
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-batchpkg-1.0.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-batchpkg-1.0.104-r1.apk
 ```
 
 Use APK for future updates. Before `apk del luci-app-batchpkg`, disable scheduled scans and backups and clear any bot credentials.
@@ -68,7 +74,7 @@ Use APK for future updates. Before `apk del luci-app-batchpkg`, disable schedule
 
 ## Backups and monitoring
 
-Select a writable trusted mount under /mnt, /media or /tmp/mnt. The app creates a private directory. Switching storage leaves existing files in place. If the selected disk disappears, package changes stop. Default temporary backups disappear on reboot. Download and verify a separate copy. Configure retention and scheduling in Backups. Scheduled checks report available updates without applying them. Telegram is optional.
+Select a writable trusted mount under /mnt, /media or /tmp/mnt. The app creates a private directory. Switching storage leaves existing files in place. When automatic backups are enabled, a missing disk blocks package changes. Default temporary backups disappear on reboot. Download and verify a separate copy. Configure retention and scheduling in Backups. Scheduled checks report available updates without applying them. Telegram is optional.
 
 ### Archive management
 
@@ -80,7 +86,7 @@ Only regular sets count towards the drive limit. Ten regular and four legacy arc
 
 ```sh
 python3 tools/build.py
-sh -n batchpkg-1.0.0.sh
+sh -n batchpkg-1.0.104.sh
 python3 tests/audit.py
 sh tests/backend.sh
 sh tests/install.sh

@@ -28,15 +28,16 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  const ui={showModal:(t,c)=>modal.replaceChildren(t,...c),hideModal:()=>modal.replaceChildren()};
  const names=['kmod-usb','dnsmasq','luci-app-acme','luci-i18n-acme-ru','luci-i18n-openvpn-ru',...Array.from({length:53},(_,i)=>'test'+i)];
  const arr=names.map(name=>({name,version:'2','file-size':1024}));
- const data={protection:'idle - 0',monitoring:'off 8 no yes',policy:'off 3 0 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 123 8 10 0\nconfig-20261219-050000-abc123.tar.gz managed 0 0 123 9 10 0\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
+ const data={protection:'idle - 0',monitoring:'off 8 no yes\n2026-12-20 11:17:00 · Нет доступных обновлений',policy:'off 3 0 65536 rev\nconfig-20261220-050000-abc123.tar.gz managed 0 1 123 8 10 0\nconfig-20261219-050000-abc123.tar.gz managed 0 0 123 9 10 0\n',info:'disk',storage:'ram yes \n'+'a'.repeat(64)+' /mnt/Disk One\n',stats:'26661716 1998416 6.12.112 4 stable 4081 1700000000 1700000123',versions:arr,
  installed:[...arr.map(x=>({...x,version:'1'})),...Array.from({length:5},(_,i)=>({name:'extra'+i,version:'1'}))],
  updates:arr,catalog:[...arr,{name:'newpkg',version:'4',description:'<img src=x>'}],
- history:'ok',check:'1.0.103 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
+ history:'ok',check:'1.0.104 '+'a'.repeat(64)+' stable https',health:'SSH',download:new Blob([new Uint8Array([31,139])])};
  const calls=[];
  const writes=[];
  const fs={write:async(...a)=>writes.push(a),exec_direct:async(path,args)=>{
   const [cmd,op,...pack]=args;
-  if(cmd==='info') return 'batchpkg='+(data.live||'1.0.103')+' '+data.info;
+  if(cmd==='health'&&data.health instanceof Error) throw data.health;
+  if(cmd==='info') return 'batchpkg='+(data.live||'1.0.104')+' '+data.info;
   calls.push(args);
   if(cmd==='apply'&&op==='guarded')data.protection='pending guard.123abc '+pack[0]+'\nДо: WAN активна: да · LAN активна: да\nПосле: WAN активна: нет · LAN активна: да';
   if(cmd==='confirm'){data.protection=data.protection.replace('pending guard.123abc 180','idle - 0')+'\nДоступ подтверждён.';return 'OK\nBATCHPKG_STATUS=0\n';}
@@ -69,13 +70,23 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
   const b=find(label);assert(b&&!b.disabled,label);b.click();await tick();
  }
  await tick();
- await click('Обзор');assert(contains('Старая версия вне индекса (58)'));assert(contains('Без совпадения и обновлений (5)'));
- assert(contains('Проверка сети ещё не выполнялась.'));
+ assert(contains('Старая версия вне индекса (58)'));assert(contains('Без совпадения и обновлений (5)'));
+ assert(!find('Проверить сеть')&&!find('Настроить проверку APK'));
+ assert(contains('2026-12-20 11:17:00'));
+ assert.deepEqual(elements().filter(n=>n.tag==='button'&&typeof n.children[0]==='string').slice(0,3).map(n=>n.children[0]),['Обновить списки','Перечитать','Проверить защиту']);
+ assert.equal(calls.filter(a=>a[0]==='health').length,1);
+ assert(calls.findIndex(a=>a[0]==='health')>calls.findIndex(a=>a[0]==='versions'));
  await click('Проверить защиту');assert(contains('Защита готова.'));
  assert(!calls.some(a=>['preview','apply','snapshot'].includes(a[0])));
- await click('Проверить сеть');assert(!contains('Проверка сети ещё не выполнялась.'));
+ assert(!contains('Проверка сети ещё не выполнялась.'));
  assert(elements().some(n=>n.tag==='pre'&&n.children.includes('SSH')));
- data.health='new status';await click('Проверить сеть');assert(contains('new status')&&!contains('SSH'));
+ data.health=new Error('offline');await click('Перечитать');assert(contains('Ошибка проверки сети: offline'));
+ let finishHealth;data.health=new Promise(resolve=>{finishHealth=resolve;});
+ await click('Перечитать');assert(contains('Проверяем сеть'));
+ checkbox('Открыть · Обновления').click();await tick();
+ finishHealth('late');await tick();assert(checkbox('test1'));
+ await click('Обзор');assert(contains('late'));
+ data.health='new status';await click('Перечитать');assert(contains('new status')&&!contains('SSH'));
  await click('Выбрать для исключения');await click('Отмена');assert(!calls.some(a=>a[0]==='suggest'));
  await click('Выбрать для исключения');assert(find('Добавить в исключения').disabled);
  const one=checkbox('extra0');one.checked=true;one.onchange();await click('Добавить в исключения');
@@ -168,7 +179,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
  await click('Доступные');assert(!checkbox('newpkg').checked);
  const pkg=checkbox('newpkg');pkg.checked=true;pkg.onchange();
  assert.equal(storage.size,2);
- main.replaceChildren(view.render());await tick();
+ main.replaceChildren(view.render());await tick();await click('Обновления');
  assert(checkbox('test1').checked&&checkbox('dnsmasq').checked);
  await click('Доступные');assert(checkbox('newpkg').checked);
  await click('Очистить выбор');
@@ -256,7 +267,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
   settings:'ok\nBATCHPKG_STATUS=0\n',
   preview:'OPKG '+'e'.repeat(64)+' 100 528 32256\nluci-app-vantage 1.3.9-r1 1.4.0-r1\nlibdemo - 1\n\nBATCHPKG_STATUS=0\n',
   apply:'OK\nBATCHPKG_STATUS=0\n',
-  info:'batchpkg=1.0.103 opkg\t24.10.4\tmipsel_24kc\tXiaomi Mi Router 3G\n',
+  info:'batchpkg=1.0.104 opkg\t24.10.4\tmipsel_24kc\tXiaomi Mi Router 3G\n',
   stats:'32256 123084 6.6.110 0 preview 0 0 0',
   installed:'dnsmasq - 2.90-r4\ncgi-io - 2022.08.10~901b0f04-r21\n',
   updates:'\nluci-app-vantage - 1.3.9-r1 - 1.4.0-r1\ncgi-io - 2022.08.10~901b0f04-r21 - 2026.07.21~31cb3c89-r1\ndnsmasq - 2.90-r4 - 2.93-r1\n',
@@ -274,7 +285,7 @@ const code=require('fs').readFileSync('htdocs/luci-static/resources/view/batchpk
    if(args[0]==='preview'&&requests.includes('settings'))assert.equal(args[1],'no-backup');
    return opkgData[args[0]];}
  },ui,{hasViewPermission:()=>true});
- main.replaceChildren(opkgView.render());await tick();
+ main.replaceChildren(opkgView.render());await tick();assert(contains('Xiaomi Mi Router 3G'));await click('Updates');
  assert(contains('2.90-r4')&&contains('2.93-r1')&&contains('2026.07.21~31cb3c89-r1'));
  assert(find('Refresh indexes')&&find('Settings')&&!find('Backups')&&!find('Exclude'));
  assert(checkbox('dnsmasq').disabled&&checkbox('cgi-io').disabled);
